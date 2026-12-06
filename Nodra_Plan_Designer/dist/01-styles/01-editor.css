@@ -236,3 +236,10 @@ html[lang=en] .selected small{text-align:left}
 html[lang=en] .selected button{margin-right:0;margin-left:auto}
 @media(max-width:680px){header{gap:9px}#language{padding:0 8px}}
 @media(max-width:680px){header .crumb,header .divider{display:none}}
+.planRow{display:grid;grid-template-columns:repeat(3,minmax(0,1fr)) auto;align-items:end}
+.planRow label{display:grid;gap:3px;font-size:.8rem}
+.planRow input{width:100%}
+.archiveActions{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px;border-top:1px solid var(--line);padding-top:12px}
+.archiveActions button{background:var(--inset);border:1px solid var(--line);border-radius:6px;padding:6px 10px}
+#archiveStatus:empty{display:none}
+@media(max-width:480px){.planRow{grid-template-columns:repeat(2,minmax(0,1fr))}}

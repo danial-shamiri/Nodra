@@ -225,3 +225,7 @@ Verified in headless Chromium with software WebGL: wall and corner clearance, fi
 ## 2026-12-05 · LAN launcher
 Planned: add a separate bundled-runtime launcher bound to a private IPv4 address, preserving loopback preview defaults.
 Completed: added Start-LAN.bat and a private-address validating Node launcher, default port 8787. Verified syntax and HTTP response on 10.10.20.24:18787, then stopped the test server. Loopback preview unchanged. Remote-device connectivity depends on routing and firewall and was not tested.
+
+## 2026-12-06 — Plan archives
+Group plans by building and floor, export CAD drawings and a complete restorable archive, and verify recovery.
+Implemented building/floor/plan naming and offline ZIP export and restore. Saved the active browser's two plans to 04-maps. The first plan contains 23 walls and 17 items; the second is empty. Restored the ZIP through the editor on a separate local origin, exported again, and confirmed matching SHA-256 hashes for the complete editable data and all four drawings. Parsed both SVGs as XML.

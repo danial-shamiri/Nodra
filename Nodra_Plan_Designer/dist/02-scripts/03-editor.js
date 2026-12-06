@@ -1,3 +1,4 @@
+import {makeArchive, readArchive} from './07-archive.js';
 const key='eitc-floor-studio-v1';
 const map=$('#map'), canvas=$('.canvasarea'), studio=$('.studio'), palette=$('#palette');
 const designTools=$('#designTools');
@@ -27,6 +28,8 @@ let canStore=true;
 const historyByFloor={};
 const floorNames={'1':'طبقه اول','2':'طبقه دوم'};
 const floorName=id=>data[id].name??floorNames[id]??id;
+const buildingOf=id=>data[id].building??'ساختمان مرکزی';
+const storeyOf=id=>data[id].storey??floorNames[id]??floorName(id);
 const floorHistory=()=>historyByFloor[floor]??={past:[],future:[]};
 try {
  const raw=localStorage.getItem(key);
@@ -61,7 +64,8 @@ function travel(back){
  const {past,future}=floorHistory(),from=back?past:future,to=back?future:past;
  if(!from.length){render();return}
  to.push(snapshot());
- data[floor]={...JSON.parse(from.pop()),name:plan().name};
+ const {name,building,storey}=plan();
+ data[floor]={...JSON.parse(from.pop()),name,building,storey};
  selected=null;
  persist();
  render();
@@ -440,7 +444,18 @@ function technicalForm(item){
   wrapper.append(input);
   form.append(wrapper);
  }
- const save=document.createElement('button');
+ function locationInput(label,value){
+   const input=document.createElement('input');
+   input.placeholder=label;
+   input.setAttribute('aria-label',label);
+   input.maxLength=60;
+   input.required=true;
+   input.value=value;
+   return input;
+  }
+  const building=locationInput('نام ساختمان',buildingOf(id??floor));
+  const storey=locationInput('نام طبقه',storeyOf(id??floor));
+  const save=document.createElement('button');
  save.className='planSave';
  save.textContent='ذخیره مشخصات';
  const message=document.createElement('span');
@@ -1020,6 +1035,17 @@ function appendPlanRow(id=null){
   name.required=true;
   name.setAttribute('aria-label',id===null?'نام پلان جدید':'نام '+floorName(id));
   name.oninput=()=>name.setCustomValidity('');
+  function locationInput(label,value){
+   const input=document.createElement('input');
+   input.placeholder=label;
+   input.setAttribute('aria-label',label);
+   input.maxLength=60;
+   input.required=true;
+   input.value=value;
+   return input;
+  }
+  const building=locationInput('نام ساختمان',buildingOf(id??floor));
+  const storey=locationInput('نام طبقه',storeyOf(id??floor));
   const save=document.createElement('button');
   save.className='planSave';
   save.textContent='ذخیره پلان';
@@ -1027,10 +1053,10 @@ function appendPlanRow(id=null){
   row.onsubmit=e=>{
    e.preventDefault();
    const value=name.value.trim();
-   if(!value)return;
+   if(!value||!building.value.trim()||!storey.value.trim())return;
    const key=id??uid('plan');
    const previous=data[key];
-   data[key]={...(previous??blank()),name:value};
+   data[key]={...(previous??blank()),name:value,building:building.value.trim(),storey:storey.value.trim()};
    persist();
    if(!canStore){
     if(previous)data[key]=previous;
@@ -1045,11 +1071,22 @@ function appendPlanRow(id=null){
    if(id===floor)setFloorLabel(id);
    renderFloorOptions();
   };
-  row.append(name,save);
+  for(const [title,input] of [['ساختمان',building],['طبقه',storey],['پلان',name]]){
+   const label=document.createElement('label');
+   label.textContent=title;
+   label.append(input);
+   row.append(label);
+  }
+  row.append(save);
   list.append(row);
   if(id===null)name.focus();
 }
 function setFloorLabel(id){
+ $('#buildingLabel').textContent=buildingOf(id);
+ $('#buildingLabel').toggleAttribute('data-user-content',data[id].building!==undefined);
+ $('#storeyLabel').textContent=storeyOf(id)===floorName(id)?'':storeyOf(id);
+ $('#storeyLabel').setAttribute('data-user-content','');
+ $('#storeyDivider').hidden=storeyOf(id)===floorName(id);
  const label=$('#levelname');
  label.toggleAttribute('data-user-content',data[id].name!==undefined);
  label.textContent=floorName(id);
@@ -1057,7 +1094,7 @@ function setFloorLabel(id){
 function renderFloorOptions(){
  const select=$('#floor');
  select.replaceChildren(...Object.keys(data).map(id=>{
-  const option=new Option(floorName(id),id);
+  const option=new Option(data[id].building||data[id].storey?[buildingOf(id),storeyOf(id),floorName(id)].join(" / "):floorName(id),id);
   option.toggleAttribute('data-user-content',data[id].name!==undefined);
   return option;
  }));
@@ -1066,6 +1103,38 @@ function renderFloorOptions(){
 $('#floor').onchange=e=>openPlan(e.target.value);
 $('#managePlans').onclick=()=>{renderPlanList();$('#plansDialog').showModal()};
 $('#addPlan').onclick=()=>appendPlanRow();
+const archiveStatus=message=>{$('#archiveStatus').textContent=message};
+$('#exportArchive').onclick=()=>{
+ try{
+  const bytes=makeArchive(data,floor,{buildingOf,storeyOf,floorName});
+  const url=URL.createObjectURL(new Blob([bytes],{type:'application/zip'}));
+  const link=document.createElement('a');
+  link.href=url;
+  link.download='Plan-Designer-'+new Date().toISOString().replace(/[:.]/g,'-')+'.zip';
+  link.click();
+  setTimeout(()=>URL.revokeObjectURL(url),60000);
+  archiveStatus('فایل پشتیبان آماده شد.');
+ }catch(error){archiveStatus('ساخت پشتیبان ناموفق بود.');console.error(error)}
+};
+$('#restoreArchive').onclick=()=>$('#archiveFile').click();
+$('#archiveFile').onchange=async e=>{
+ const file=e.target.files[0];
+ e.target.value='';
+ if(!file)return;
+ try{
+  const backup=await readArchive(file);
+  if(!confirm(uiText('با بازیابی، همهٔ پلان‌های فعلی با پلان‌های فایل جایگزین می‌شوند. ادامه می‌دهید؟')))return;
+  localStorage.setItem(key,JSON.stringify(backup.plans));
+  resetPointer();
+  data=backup.plans;
+  for(const id of Object.keys(historyByFloor))delete historyByFloor[id];
+  canStore=true;
+  technicalCamera=null;
+  openPlan(backup.active);
+  renderPlanList();
+  archiveStatus('پلان‌ها بازیابی شدند.');
+ }catch(error){archiveStatus('بازیابی انجام نشد. فایل پشتیبان و فضای ذخیره‌سازی را بررسی کنید.');console.error(error)}
+};
 window.addEventListener('keydown',e=>{
  if($('#plansDialog').open||document.querySelector('.camera3d[open]'))return;
  if(e.key==='Escape'){

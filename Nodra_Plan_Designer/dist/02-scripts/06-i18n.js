@@ -1,6 +1,11 @@
 // Localize interface nodes only. Plan artwork and user-entered values stay intact.
 (()=>{
  const words={
+ 'ساختمان':'Building','طبقه':'Floor','پلان':'Plan','نام ساختمان':'Building name','نام طبقه':'Floor name',
+ 'دریافت پشتیبان ZIP':'Download ZIP backup','بازیابی پشتیبان':'Restore backup','فایل پشتیبان آماده شد.':'Backup ready.',
+ 'ساخت پشتیبان ناموفق بود.':'Could not create the backup.','پلان‌ها بازیابی شدند.':'Plans restored.',
+ 'با بازیابی، همهٔ پلان‌های فعلی با پلان‌های فایل جایگزین می‌شوند. ادامه می‌دهید؟':'Restore all plans from this file and replace the current plans?',
+ 'بازیابی انجام نشد. فایل پشتیبان و فضای ذخیره‌سازی را بررسی کنید.':'Restore failed. Check the backup file and available storage.',
  'طبقه اول':'First Floor','طبقه دوم':'Second Floor','ویرایشگر پلان':'Floor Plan Editor','مدیریت شبکه':'Network Management','نقشه‌های فیزیکی':'Physical Plans','ساختمان مرکزی':'Main Building','پلان طبقه':'Floor Plan',
  'کتابخانه تجهیزات':'Equipment Library','تجهیزات شبکه':'Network Equipment','وسایل اداری':'Office Furniture','سایر':'Other','میزها':'Tables','مبل و صندلی':'Seating','کمد و رک':'Storage',
  'مشخصات انتخاب':'Selection Properties','ویرایش پلان ساختمان':'Edit Building Plans','اضافه کردن پلان +':'Add Plan +','ذخیره پلان':'Save Plan','نام پلان جدید':'New plan name',

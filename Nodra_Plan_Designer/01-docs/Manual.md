@@ -198,3 +198,16 @@ Run 03-launchers/Start-LAN.bat. It chooses an available private IPv4 address and
 | --- | --- | --- |
 | 79 | 02-tools/02-lan.cjs | Validates local private address and port and starts the server. |
 | 80 | 03-launchers/Start-LAN.bat | Windows LAN launcher using the bundled runtime. |
+
+## Plan folders and recovery
+
+| No. | File | Purpose |
+| --- | --- | --- |
+| 81 | dist/02-scripts/07-archive.js | Portable drawings, folder naming, archive creation and restore validation. |
+| 82 | dist/02-scripts/fflate.js | Bundled offline ZIP codec, fflate 0.8.2. |
+| 83 | 01-docs/fflate-LICENSE.txt | ZIP codec license. |
+| 84 | 04-maps/ | Exported snapshot and extracted drawings from the local editor. |
+
+Open Edit Building Plans to assign a building, floor and plan name, then save the row. Existing plans use Main Building by default. Download ZIP backup includes every plan from the current browser. Extract it to browse Plans/Buildings/<building>/Floors/<floor>/<plan>/. Each folder contains a standalone SVG drawing and an ASCII R12 DXF. In CAD, use metres (one drawing unit = one metre). DXF includes wall and window lines, drawn shapes, text, and labeled equipment and furnishing locations. SVG includes the rendered symbols and the sample background.
+
+Restore backup accepts the original ZIP and replaces the browser's plans after confirmation. The backup.json inside the ZIP contains editable geometry, equipment properties, and placement relationships. The extracted files and the ZIP are snapshots. Download a fresh ZIP after later edits.
