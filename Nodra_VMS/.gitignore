@@ -1,0 +1,13 @@
+__pycache__/
+*.py[cod]
+*.sqlite*
+*.db*
+*.log*
+.env
+.env.*
+*.pem
+*.key
+*.pfx
+*.p12
+*.zip
+/app/
