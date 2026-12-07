@@ -25,8 +25,6 @@ with db() as c:
     CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY,at TEXT DEFAULT CURRENT_TIMESTAMP,msg TEXT,ack INTEGER DEFAULT 0);
     CREATE TABLE IF NOT EXISTS cases(id INTEGER PRIMARY KEY,name TEXT,note TEXT,at TEXT DEFAULT CURRENT_TIMESTAMP);
     CREATE TABLE IF NOT EXISTS clips(id INTEGER PRIMARY KEY,case_id INTEGER,name TEXT,file TEXT,state TEXT,at TEXT DEFAULT CURRENT_TIMESTAMP);
-    CREATE TABLE IF NOT EXISTS monitor(id INTEGER PRIMARY KEY,base TEXT,secret TEXT);
-    CREATE TABLE IF NOT EXISTS sensors(channel INTEGER PRIMARY KEY,sensor INTEGER,status TEXT,checked TEXT);
     CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY,at TEXT DEFAULT CURRENT_TIMESTAMP,actor TEXT,msg TEXT);
     """)
     c.execute('BEGIN IMMEDIATE')
@@ -39,7 +37,6 @@ with db() as c:
         c.execute('ALTER TABLE users ADD COLUMN rounds INTEGER NOT NULL DEFAULT 250000')
     c.execute('CREATE INDEX IF NOT EXISTS clips_case ON clips(case_id)')
     c.execute('CREATE INDEX IF NOT EXISTS channels_device_id ON channels(device,id)')
-    c.execute('DELETE FROM sensors WHERE NOT EXISTS (SELECT 1 FROM channels WHERE id=channel)')
     c.execute("UPDATE clips SET state='متوقف شد' WHERE state='در حال آماده‌سازی'")
 
 def audit(c,user,msg):
@@ -47,5 +44,5 @@ def audit(c,user,msg):
     log.info('Audit: %s',msg)
 def rows(c,sql):return [dict(r) for r in c.execute(sql)]
 def camera(cid):
-    with db() as c:r=c.execute('SELECT devices.*,(SELECT COUNT(*) FROM channels other WHERE other.device=devices.id AND other.id<=channels.id) AS number,channels.path AS stream,channels.sub_path AS sub_stream FROM channels JOIN devices ON device=devices.id WHERE channels.id=?',(cid,)).fetchone()
+    with db() as c:r=c.execute('SELECT devices.*,(SELECT COUNT(*) FROM channels other WHERE other.device=devices.id AND other.id<=channels.id) AS number,channels.id AS channel_id,channels.token,channels.camera_ip,channels.path AS stream,channels.sub_path AS sub_stream FROM channels JOIN devices ON device=devices.id WHERE channels.id=?',(cid,)).fetchone()
     require(r,'کانال یافت نشد');return dict(r)

@@ -8,7 +8,7 @@ let setup = false;
 
 async function initializeLogin() {
  const response = await fetch('/api/session');
- if (!response.ok) throw Error('بررسی وضعیت ورود انجام نشد. صفحه را دوباره بار کنید.');
+ if (!response.ok) throw Error(t('بررسی وضعیت ورود انجام نشد. صفحه را دوباره بار کنید.'));
  const session = await response.json();
  if (session.user) {
   location.reload();
@@ -16,11 +16,12 @@ async function initializeLogin() {
  }
  setup = session.setup;
  if (setup) {
-  document.querySelector('#login-title').textContent = 'ساخت حساب مدیر';
-  document.querySelector('#login-description').textContent = 'برای راه‌اندازی نودرا، حساب مدیر را بسازید.';
+  document.querySelector('#login-title').textContent = t('ساخت حساب مدیر');
+  document.querySelector('#login-description').hidden = false;
+  document.querySelector('#login-description').textContent = t('برای راه‌اندازی نودرا، حساب مدیر را بسازید.');
   password.autocomplete = 'new-password';
   password.minLength = 12;
-  submit.textContent = 'ساخت حساب و ورود';
+  submit.textContent = t('ساخت حساب و ورود');
  }
  submit.disabled = false;
  loginForm.elements.name.focus();
@@ -30,7 +31,7 @@ loginForm.addEventListener('submit', async event => {
  event.preventDefault();
  if (submit.disabled) return;
  submit.disabled = true;
- statusText.textContent = 'در حال بررسی…';
+ statusText.textContent = t('در حال بررسی…');
  try {
   const response = await fetch(setup ? '/api/setup' : '/api/login', {
    method: 'POST',
@@ -43,14 +44,14 @@ loginForm.addEventListener('submit', async event => {
     location.reload();
     return;
    }
-   throw Error(result.error || 'ورود انجام نشد. دوباره تلاش کنید.');
+   throw Error(t(result.error || 'ورود انجام نشد. دوباره تلاش کنید.'));
   }
   location.reload();
  } catch (error) {
-  statusText.textContent = error.message;
+  statusText.textContent = t(error.message);
   password.select();
   submit.disabled = false;
  }
 });
 
-initializeLogin().catch(error => { statusText.textContent = error.message; });
+initializeLogin().catch(error => { statusText.textContent = t(error.message); });

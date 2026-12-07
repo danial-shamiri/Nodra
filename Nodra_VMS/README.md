@@ -2,7 +2,7 @@
 
 | Folder | Contents |
 | --- | --- |
-| 01-server | Windows launcher, HTTP API, account security, database migration, ONVIF and PRTG, video workers |
+| 01-server | Windows launcher, HTTP API, account security, database migration, ONVIF and camera health checks, video workers |
 | 02-web | Browser assets and login page |
 | 03-design | Dashboard and topology mockups |
 | 04-docs | Test guide and operator notes |
@@ -28,7 +28,7 @@ Give users the HTTPS address. The browser receives the interface files and conte
 ## Credentials and private data
 
 - Nodra account passwords use PBKDF2-HMAC-SHA256 with a unique random salt and 600,000 iterations. Existing hashes are upgraded on successful sign-in.
-- Camera and NVR passwords and PRTG API tokens use Windows DPAPI for storage. Use the same Windows account when you restart the service. When moving the service to another computer, you may need to enter device secrets again.
+- Camera and recorder passwords use Windows DPAPI for storage. Use the same Windows account when you restart the service. When moving the service to another computer, you may need to enter device secrets again.
 - The video worker receives its authenticated RTSP address through a private pipe. Keep passwords in the password field. Use the stream path field for the path that the device provides.
 - Keep the data directory, logs, exported clips, certificates and private keys outside the distributed source package. Share the application with operators through the browser.
 

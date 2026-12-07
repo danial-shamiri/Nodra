@@ -1,26 +1,37 @@
+localizeStatic();
 
 const cams=[];
-const f=n=>String(n).replace(/\d/g,d=>'۰۱۲۳۴۵۶۷۸۹'[d]);const id=i=>'CH–'+String(companies.find(c=>c.channels.includes(i)).channels.indexOf(i)+1).padStart(2,'0');
+const f=n=>language==='en'?String(n):String(n).replace(/\d/g,d=>'۰۱۲۳۴۵۶۷۸۹'[d]);const id=i=>'CH–'+String(companies.find(c=>c.channels.includes(i)).channels.indexOf(i)+1).padStart(2,'0');
+const mapCount=(count,label)=>f(count)+' '+t(label)+(language==='en'&&count!==1?'s':'');
 const mk=(parent,cl)=>{const b=document.createElement('button');b.className=cl;parent.appendChild(b);return b};
-let selected=0,t=0,last,paused=matchMedia('(prefers-reduced-motion: reduce)').matches;
+let selected=0,animationTime=0,last,paused=matchMedia('(prefers-reduced-motion: reduce)').matches;
 const companies=[];
 const pan={x:0,y:0};
 let drag=null;
+let mapOrigin={x:0,z:.42};
 let labels=[],nodes=[],active=null,zoom=0,center=null,motion=null;
 const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
 function clearLabels(){labels.forEach(b=>b.remove());labels=[];nodes=[]}
 function showNodes(){
  clearLabels();
- nodes=active===null?companies.map((c,i)=>({x:c.x,z:c.z,name:c.name,sub:f(c.channels.length)+' دوربین',company:i})):
+ nodes=active===null?companies.map((c,i)=>({x:c.x,z:c.z,name:c.name,sub:mapCount(c.channels.length,'دوربین'),company:i})):
  companies[active].channels.map((ci,k)=>({x:center.x+(k?.24:-.24),z:center.z+(k?.12:-.12),name:cams[ci][1],sub:cams[ci][0]+' · '+id(ci),camera:ci}));
- nodes.forEach(n=>{const b=mk(map,'label');b.textContent=n.name;if(n.camera!==undefined&&nodes.length>8){b.classList.add('pin');b.textContent=id(n.camera);b.title=n.name+' · '+cams[n.camera][2];b.setAttribute('aria-label',n.name+'، '+id(n.camera)+'، '+cams[n.camera][2]);b.dataset.status=cams[n.camera][2]}const sub=document.createElement('small');sub.textContent=n.sub;b.append(sub);b.onclick=()=>n.company!==undefined?enter(n.company):select(n.camera);labels.push(b)});
- if(active===null){details.textContent=f(companies.length)+' شرکت　 ·　 '+f(cams.length)+' دوربین';mapTitle.textContent='نقشهٔ شرکت‌ها'}
- else{mapTitle.textContent=center.name+'　·　'+f(center.channels.length)+' دوربین';select(center.channels[0])}
+ nodes.forEach(n=>{const b=mk(map,'label');b.textContent=n.name;if(n.camera!==undefined&&nodes.length>8){b.classList.add('pin');b.textContent=id(n.camera);b.title=n.name+' · '+t(cams[n.camera][2]);b.setAttribute('aria-label',n.name+'، '+id(n.camera)+'، '+t(cams[n.camera][2]));}if(n.camera!==undefined)b.dataset.status=cams[n.camera][2];const sub=document.createElement('small');sub.textContent=n.sub;b.append(sub);b.onclick=()=>n.company!==undefined?enter(n.company):select(n.camera);labels.push(b)});
+ if(active===null){details.textContent=mapCount(companies.length,'رکوردر')+'　 ·　 '+mapCount(cams.length,'دوربین');mapTitle.textContent=t('نقشهٔ رکوردرها')}
+ else{mapTitle.textContent=center.name+'　·　'+mapCount(center.channels.length,'دوربین');select(center.channels[0])}
 }
 function safe(v){return String(v).replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;").replaceAll('"',"&quot;")}
-function select(i){needsDraw=true;selected=i;labels.forEach((b,j)=>b.setAttribute('aria-pressed',nodes[j].camera===i));details.innerHTML='<b>'+safe(cams[i][1])+'</b><span>'+safe(cams[i][0])+'　/　'+id(i)+'</span><span class="'+(['ok','warn','down'][['سالم','هشدار','قطع'].indexOf(cams[i][2])])+'">وضعیت پایش　'+cams[i][2]+'</span>'}
+function select(i){
+ needsDraw=true;selected=i;
+ const [recorder,name,status,ip,ping,mac,video]=cams[i];
+ labels.forEach((b,j)=>b.setAttribute('aria-pressed',nodes[j].camera===i));
+ const style={سالم:'ok',هشدار:'warn',قطع:'down'}[status]||'mut';
+ details.innerHTML='<b>'+safe(name)+'</b><span>'+safe(recorder)+'　/　'+id(i)+'</span>'+
+  (ip?'<bdi dir="ltr">IP '+safe(ip)+'</bdi><bdi dir="ltr">MAC '+safe(mac||'—')+'</bdi>':'')+
+  '<span class="'+style+'">'+(ping?'Ping '+t(pingLabel(ping)):t(status))+'　·　'+t(videoLabel(video))+'</span>';
+}
 function enter(i){if(motion)return;center=companies[i];active=i;transition(1)}
-function transition(target){releaseHover();clearLabels();back.disabled=true;details.textContent=target?'ورود به '+center.name:'بازگشت به نمای شرکت‌ها';motion={start:performance.now(),from:zoom,offsetX:pan.x,offsetY:pan.y,target};if(reduced)advance(motion.start+1000)}
+function transition(target){releaseHover();clearLabels();back.disabled=true;details.textContent=target?t('ورود به')+' '+center.name:t('بازگشت به نمای رکوردرها');motion={start:performance.now(),from:zoom,offsetX:pan.x,offsetY:pan.y,target};if(reduced)advance(motion.start+1000)}
 function advance(now){if(!motion)return;const u=Math.min(1,Math.max(0,(now-motion.start)/850));const e=u*u*(3-2*u);pan.x=motion.offsetX*(1-e);pan.y=motion.offsetY*(1-e);zoom=motion.from+(motion.target-motion.from)*e;if(u===1){if(!motion.target){active=null;center=null}motion=null;back.hidden=active===null;back.disabled=false;showNodes();labels[0]?.focus({preventScroll:true})}}
 back.onclick=()=>{if(!motion&&active!==null)transition(0)};
 let w=0,h=0;const tau=2*Math.PI;
@@ -88,9 +99,10 @@ function scatteredPositions(count){
 function draw(s){
  if(!w)return;
  const phase=s*tau/8, scale=1+.68*zoom;
- const originX=center?center.x*zoom:0,originZ=.42+(center?center.z-.42:0)*zoom;
+ const originX=mapOrigin.x+(center?center.x-mapOrigin.x:0)*zoom;
+ const originZ=mapOrigin.z+(center?center.z-mapOrigin.z:0)*zoom;
  const sx=w*.48*scale, sy=h*.65*scale;
- const baseX=w*.5+pan.x,baseY=h*.54+pan.y;
+ const baseX=w*.5+pan.x,baseY=h*.50+pan.y;
  function project(x,z){
   return [baseX+sx*(x-originX+.18*(z-originZ)),baseY+sy*(z-originZ)-h*scale*height(x,z,phase)];
  }
@@ -152,7 +164,7 @@ function draw(s){
   label.style.transform='translate3d('+tx.toFixed(2)+'px,'+ty.toFixed(2)+'px,0) translate(-50%,-100%)';
   ink.beginPath();ink.moveTo(x,y);ink.lineTo(tx,ty);ink.strokeStyle='#81d8c6';ink.stroke();
   const status=cams[n.camera]?.[2];
-  ink.fillStyle=status==='قطع'?'#efaaa4':status==='هشدار'?'#edc389':'#8af5d9';
+  ink.fillStyle=status==='قطع'?'#ff6b70':status==='هشدار'?'#f5a54e':'#8af5d9';
   ink.beginPath();ink.arc(x,y,3,0,tau);ink.fill();
   if(n.camera===selected){ink.beginPath();ink.ellipse(x,y,8,4,0,0,tau);ink.stroke()}
  });
@@ -169,6 +181,6 @@ map.addEventListener('pointermove',e=>{
 });
 function endDrag(e){if(drag?.id===e.pointerId){drag=null;map.classList.remove('dragging')}}
 for(const type of ['pointerup','pointercancel','lostpointercapture'])map.addEventListener(type,endDrag);
-function resize(){w=map.clientWidth;h=map.clientHeight;let d=Math.min(devicePixelRatio,2);for(const layer of [terrain,overlay]){layer.width=w*d;layer.height=h*d;layer.getContext('2d').setTransform(d,0,0,d,0,0)}previousGround=null;draw(t)}
-function frame(now){const dt=last==null?0:Math.min(.1,(now-last)/1000);last=now;if(!paused){t+=dt;easeHover(dt)}const moving=!!motion;advance(now);if(!dashboard.hidden && (!paused||moving||needsDraw)){draw(t);needsDraw=false}requestAnimationFrame(frame)}
+function resize(){w=map.clientWidth;h=map.clientHeight;let d=Math.min(devicePixelRatio,2);for(const layer of [terrain,overlay]){layer.width=w*d;layer.height=h*d;layer.getContext('2d').setTransform(d,0,0,d,0,0)}previousGround=null;draw(animationTime)}
+function frame(now){const dt=last==null?0:Math.min(.1,(now-last)/1000);last=now;if(!paused){animationTime+=dt;easeHover(dt)}const moving=!!motion;advance(now);if(!dashboard.hidden && (!paused||moving||needsDraw)){draw(animationTime);needsDraw=false}requestAnimationFrame(frame)}
 showNodes();resize();new ResizeObserver(resize).observe(map);document.fonts.ready.then(resize);requestAnimationFrame(frame);

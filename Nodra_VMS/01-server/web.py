@@ -6,14 +6,18 @@ import re
 import secrets
 import sqlite3
 import ssl
+import struct
 import subprocess
 import threading
+import time
+from contextlib import contextmanager
 from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib import parse
 
-from integrations import discover, monitor_loop, poll_sensors, rtsp_path, uri
-from media import archive_path, export_job, ingest, kill, media_slots
+import health
+from integrations import discover, rtsp_path, uri
+from media import archive_path, export_job, ingest, kill, media_slots, replay_encoder
 from security import (
     PASSWORD_ROUNDS, SESSION_SECONDS, UserError, allow_login, check_password, clear_login_attempts,
     create_session, field, hashpw, password_slots, protect, require, revoke_session,
@@ -27,6 +31,7 @@ PUBLIC_FILES = {
     '/dashboard.js': ('dashboard.js', 'application/javascript; charset=utf-8'),
     '/application.css': ('application.css', 'text/css; charset=utf-8'),
     '/login.js': ('login.js', 'application/javascript; charset=utf-8'),
+    '/language.js': ('language.js', 'application/javascript; charset=utf-8'),
     '/brand.png': ('brand.png', 'image/png'),
 }
 
@@ -35,6 +40,9 @@ LIVE_FILTER = ("select='isnan(prev_selected_t)+"
                "gt(floor(t*30+0.001),floor(prev_selected_t*30+0.001))',"
                "scale=w='min(iw,800)':h=-2")
 
+
+wall_sessions={}
+wall_lock=threading.Lock()
 
 class Web(BaseHTTPRequestHandler):
     server_version = 'Nodra VMS'
@@ -50,7 +58,7 @@ class Web(BaseHTTPRequestHandler):
         self.send_header('Content-Security-Policy',
                          "default-src 'self'; script-src 'self'; "
                          "style-src 'self' 'unsafe-inline'; "
-                         "img-src 'self' data:; font-src 'self' data:; "
+                         "img-src 'self' data: blob:; font-src 'self' data:; "
                          "object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
         super().end_headers()
 
@@ -69,7 +77,8 @@ class Web(BaseHTTPRequestHandler):
 
     def send_response(self,status,message=None):
         path=self.path.split('?',1)[0]
-        if path.startswith('/api/') and path not in ['/api/session','/api/state','/api/logs'] or status>=400:
+        if (path.startswith('/api/') and path not in ['/api/session','/api/state','/api/logs']
+                and (path!='/api/healthcheck' or self.command=='POST')) or status>=400:
             route=path if re.fullmatch(r'/api/[a-z]+',path) else '(other)'
             level=logging.WARNING if status>=400 else logging.INFO
             log.log(level,'%s %s → %s',self.command,route,status)
@@ -135,10 +144,47 @@ class Web(BaseHTTPRequestHandler):
             if route=='/api/logs' and not post:
                 if user['role']!='admin':return self.reply({'error':'دسترسی کافی ندارید'},403)
                 return self.reply({'entries':recent_logs()})
+            if route=='/api/healthcheck':
+                if user['role']=='viewer':return self.reply({'error':'دسترسی کافی ندارید'},403)
+                if post:health.start_manual_check()
+                return self.reply({'check':health.manual_snapshot()})
             if route=='/api/state' and not post:
                 admin=user['role']=='admin'
-                return self.reply({'devices':rows(c,'SELECT id,name,site,kind,'+('ip,port,rtsp,scheme,username,path,archive,sub_path' if admin else "'' AS ip")+' FROM devices'),'channels':rows(c,'SELECT channels.id,device,name,sensor,status,checked,'+('camera_ip' if admin else "'' AS camera_ip")+' FROM channels LEFT JOIN sensors ON channel=channels.id'),'events':rows(c,'SELECT * FROM events ORDER BY id DESC LIMIT 200'),'cases':rows(c,'SELECT * FROM cases ORDER BY id DESC'),'clips':rows(c,'SELECT * FROM clips ORDER BY id DESC'),'prtg':(c.execute('SELECT base FROM monitor').fetchone() or [''])[0] if admin else '', 'users':rows(c,'SELECT name,role FROM users') if admin else [],'audit':rows(c,'SELECT * FROM audit ORDER BY id DESC LIMIT 50') if admin else []})
-            if route=='/api/live' and not post:return self.live(camera(int(q['id'][0])))
+                channels=rows(c,'SELECT channels.id,device,name,'
+                              '(length(channels.sub_path)>0) AS has_sub,camera_ip,'
+                              'channels.path AS stream,channels.sub_path AS sub_stream '
+                              'FROM channels')
+                for channel in channels:
+                    channel.update(health.channel_health(channel))
+                    del channel['stream'],channel['sub_stream']
+                    if not admin:channel['camera_ip']=channel['camera_mac']=''
+                return self.reply({'devices':rows(c,'SELECT id,name,site,kind,'+('ip,port,rtsp,scheme,username,path,archive,sub_path' if admin else "'' AS ip")+' FROM devices'),'channels':channels,'events':rows(c,'SELECT * FROM events ORDER BY id DESC LIMIT 200'),'cases':rows(c,'SELECT * FROM cases ORDER BY id DESC'),'clips':rows(c,'SELECT * FROM clips ORDER BY id DESC'),'users':rows(c,'SELECT name,role FROM users') if admin else [],'audit':rows(c,'SELECT * FROM audit ORDER BY id DESC LIMIT 50') if admin else []})
+            if route=='/api/live' and not post:
+                mode=q.get('stream',['auto'])[0]
+                require(mode in ('auto','main','sub'),'نوع جریان نامعتبر است')
+                return self.live(camera(int(q['id'][0])),mode)
+            if route=='/api/wall' and not post:
+                feeds=q.get('feed',[])
+                require(1<=len(feeds)<=25,'تعداد تصاویر نامعتبر است')
+                channels={}
+                for default_index,feed in enumerate(feeds):
+                    parts=feed.split(':')
+                    if len(parts)==3: index,channel,mode=parts
+                    else: (channel,mode),index=parts,default_index
+                    index=int(index)
+                    require(0<=index<25 and mode in ('main','sub'),'جریان نامعتبر است')
+                    channels[index]=(index,camera(int(channel)),mode)
+                wall_id=q.get('wall',[''])[0]
+                require(not wall_id or re.fullmatch(r'[a-f0-9-]{36}',wall_id),'شناسهٔ دیوار نامعتبر است')
+                return self.wall(channels,wall_id,q.get('dense',['0'])[0]=='1')
+            if route=='/api/wallslot' and post:
+                index,key=int(d['index']),int(d['key'])
+                mode=d['mode']
+                require(0<=index<25 and 0<=key<65535 and mode in ('main','sub'),'جریان نامعتبر است')
+                with wall_lock: replace=wall_sessions.get((self.session_key(),d['wall']))
+                if replace is None:return self.reply({},404)
+                replace(index,key,camera(int(d['channel'])),mode)
+                return self.reply({})
             if route=='/api/replay' and not post:
                 start=int(q['start'][0]);end=int(q['end'][0]);duration=end-start
                 require(1<=duration<=1800,'بازه باید بین یک ثانیه و ۳۰ دقیقه باشد')
@@ -149,11 +195,10 @@ class Web(BaseHTTPRequestHandler):
             if route=='/api/logout':
                 revoke_session(self.session_key())
                 return self.reply({},cookie=self.session_cookie('', 0))
-            if user['role']=='viewer' or (route in ['/api/device','/api/user','/api/test','/api/prtg','/api/sensor','/api/poll','/api/role','/api/remove','/api/rename'] and user['role']!='admin'):return self.reply({'error':'دسترسی کافی ندارید'},403)
+            if user['role']=='viewer' or (route in ['/api/device','/api/user','/api/test','/api/role','/api/remove','/api/rename'] and user['role']!='admin'):return self.reply({'error':'دسترسی کافی ندارید'},403)
             if route=='/api/user':self.adduser(c,field(d,'name'),field(d,'password'),field(d,'role'))
             elif route=='/api/remove':
                 n=int(d['id'])
-                c.execute('DELETE FROM sensors WHERE channel IN (SELECT id FROM channels WHERE device=?)',(n,))
                 c.execute('DELETE FROM channels WHERE device=?',(n,));c.execute('DELETE FROM devices WHERE id=?',(n,))
             elif route=='/api/rename':
                 c.execute('UPDATE channels SET name=? WHERE id=?',(field(d,'name'),int(d['id'])))
@@ -161,15 +206,6 @@ class Web(BaseHTTPRequestHandler):
                 name=field(d,'name');role=field(d,'role')
                 require(name!=user['name'] and role in ['admin','operator','viewer'],'نقش انتخابی معتبر نیست')
                 c.execute('UPDATE users SET role=? WHERE name=?',(role,name))
-            elif route=='/api/prtg':
-                base=field(d,'base').rstrip('/');host=parse.urlsplit(base)
-                require(host.scheme=='https' and host.hostname and host.username is None and not host.query and not host.fragment,'نشانی HTTPS سرور PRTG را وارد کنید')
-                c.execute('INSERT OR REPLACE INTO monitor VALUES(1,?,?)',(base,protect(field(d,'token'))))
-            elif route=='/api/sensor':
-                ch=int(d['channel']);require(c.execute('SELECT id FROM channels WHERE id=?',(ch,)).fetchone(),'کانال یافت نشد')
-                c.execute('INSERT OR REPLACE INTO sensors VALUES(?,?,NULL,NULL)',(ch,int(d['sensor'])))
-            elif route=='/api/poll':
-                poll_sensors(c)
             elif route=='/api/device':
                 ip=str(ipaddress.ip_address(field(d,'ip')));port=int(d['port']);rtsp=int(d['rtsp'])
                 require(0<port<65536 and 0<rtsp<65536 and d['scheme'] in ['http','https'] and d['kind'] in ['ONVIF','RTSP'],'تنظیمات اتصال نامعتبر است')
@@ -179,8 +215,10 @@ class Web(BaseHTTPRequestHandler):
                 vals=[field(d,'name'),field(d,'site'),ip,port,rtsp,d['scheme'],field(d,'username'),d['kind'],manual,d.get('archive','')]
                 if vals[-1]:rtsp_path(vals[-1])
                 n=int(d.get('id') or 0)
+                previous=None
                 if n:
-                    require(c.execute('SELECT id FROM devices WHERE id=?',(n,)).fetchone(),'رکوردر یافت نشد')
+                    previous=c.execute('SELECT path,sub_path FROM devices WHERE id=?',(n,)).fetchone()
+                    require(previous,'رکوردر یافت نشد')
                     c.execute('UPDATE devices SET name=?,site=?,ip=?,port=?,rtsp=?,scheme=?,username=?,kind=?,path=?,archive=? WHERE id=?',(*vals,n))
                     if d.get('password'):c.execute('UPDATE devices SET secret=? WHERE id=?',(protect(d['password']),n))
                 else:n=c.execute('INSERT INTO devices(name,site,ip,port,rtsp,scheme,username,kind,path,archive,secret) VALUES(?,?,?,?,?,?,?,?,?,?,?)',(*vals,protect(field(d,'password')))).lastrowid
@@ -191,7 +229,12 @@ class Web(BaseHTTPRequestHandler):
                             'برای چند کانال، مسیر Sub Stream باید شامل {n} باشد.')
                     for i in range(1,count+1):
                         token='manual-'+str(i)
-                        c.execute('INSERT INTO channels(device,token,name,path,sub_path) VALUES(?,?,?,?,?) ON CONFLICT(device,token) DO UPDATE SET path=excluded.path,name=excluded.name,sub_path=excluded.sub_path',(n,token,vals[0]+' · '+str(i),manual.replace('{n}',str(i)),sub_path.replace('{n}',str(i))))
+                        c.execute('''INSERT INTO channels(device,token,name,path,sub_path) VALUES(?,?,?,?,?)
+                                  ON CONFLICT(device,token) DO UPDATE SET
+                                  path=CASE WHEN ? THEN channels.path ELSE excluded.path END,
+                                  sub_path=CASE WHEN ? THEN channels.sub_path ELSE excluded.sub_path END''',
+                                  (n,token,vals[0]+' · '+str(i),manual.replace('{n}',str(i)),sub_path.replace('{n}',str(i)),
+                                   bool(previous and previous['path']==manual),bool(previous and previous['sub_path']==sub_path)))
                     c.execute("DELETE FROM channels WHERE device=? AND (token NOT LIKE 'manual-%' OR CAST(substr(token,8) AS INTEGER)>?)",(n,count))
                 else:c.execute("DELETE FROM channels WHERE device=? AND token LIKE 'manual-%'",(n,))
             elif route=='/api/test':
@@ -230,9 +273,7 @@ class Web(BaseHTTPRequestHandler):
                 except Exception:media_slots.release();raise
                 return self.reply({'id':n})
             else:return self.reply({},404)
-            if route in ('/api/device','/api/test'):
-                c.execute('DELETE FROM sensors WHERE NOT EXISTS (SELECT 1 FROM channels WHERE id=channel)')
-            audit(c,user['name'],{'/api/remove':'حذف رکوردر','/api/rename':'نام‌گذاری کانال','/api/prtg':'تنظیم PRTG','/api/sensor':'نگاشت حسگر','/api/poll':'دریافت وضعیت حسگرها','/api/role':'تغییر نقش','/api/user':'تعریف کاربر','/api/device':'ذخیرهٔ رکوردر','/api/test':'تست اتصال','/api/case':'ثبت پرونده','/api/ack':'تأیید رویداد'}[route]);c.commit()
+            audit(c,user['name'],{'/api/remove':'حذف رکوردر','/api/rename':'نام‌گذاری کانال','/api/role':'تغییر نقش','/api/user':'تعریف کاربر','/api/device':'ذخیرهٔ رکوردر','/api/test':'تست اتصال','/api/case':'ثبت پرونده','/api/ack':'تأیید رویداد'}[route]);c.commit()
             if route=='/api/role':revoke_user(name)
             self.reply({'ok':True})
     def authenticate(self, connection, route, data):
@@ -275,15 +316,22 @@ class Web(BaseHTTPRequestHandler):
         c.execute('INSERT INTO users(name,role,salt,pw,rounds) VALUES(?,?,?,?,?)',
                   (name,role,salt,hashpw(password,salt),PASSWORD_ROUNDS))
     def replay(self,url,duration):
+        encoder=replay_encoder()
         require(media_slots.acquire(False),'ظرفیت پخش تکمیل است')
         vl=ff=timer=None
         try:
             vl=ingest(url)
-            ff=subprocess.Popen([FF,'-loglevel','error','-i','pipe:0','-an','-t',str(duration),'-c:v','copy','-movflags','frag_keyframe+empty_moov+default_base_moof','-f','mp4','pipe:1'],stdin=vl.stdout,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,creationflags=HIDE)
+            ff=subprocess.Popen([FF,'-loglevel','error','-i','pipe:0','-an','-t',str(duration),
+                                 '-vf','fps=25',*encoder,
+                                 '-pix_fmt','yuv420p','-g','25','-movflags','frag_keyframe+empty_moov+default_base_moof',
+                                 '-f','mp4','pipe:1'],stdin=vl.stdout,stdout=subprocess.PIPE,
+                                stderr=subprocess.DEVNULL,creationflags=HIDE)
+            timer=threading.Timer(20,vl.kill);timer.start()
+            first=ff.stdout.read(4096);timer.cancel()
+            require(first,'فیلمی در بازهٔ انتخابی دریافت نشد')
             timer=threading.Timer(duration+25,vl.kill);timer.start()
-            first=ff.stdout.read(4096);require(first,'فیلمی در بازهٔ انتخابی دریافت نشد')
             self.send_response(200);self.send_header('Content-Type','video/mp4');self.end_headers();self.wfile.write(first)
-            while chunk:=ff.stdout.read(32768):self.wfile.write(chunk)
+            while chunk:=ff.stdout.read1(32768):self.wfile.write(chunk)
         finally:
             if timer:timer.cancel()
             kill(ff);kill(vl);media_slots.release()
@@ -291,15 +339,32 @@ class Web(BaseHTTPRequestHandler):
         vl=ingest(uri(r,path.replace('{n}','1')))
         try:subprocess.run([FF,'-loglevel','error','-i','pipe:0','-map','0:v:0','-frames:v','1','-f','null','-'],stdin=vl.stdout,stderr=subprocess.DEVNULL,check=True,timeout=14,creationflags=HIDE)
         finally:kill(vl)
-    def live(self,d):
+    @contextmanager
+    def live_feed(self,d,mode,dense=False):
+        main=mode=='main' or (mode=='auto' and not d['sub_stream'])
+        path=d['stream'] if main else d['sub_stream']
+        require(path,'Sub Stream برای این کانال ثبت نشده است.')
         require(media_slots.acquire(False),'ظرفیت نمایش زنده تکمیل است');vl=ff=None
         try:
-            vl=ingest(uri(d,d['sub_stream'] or d['stream']),live=True)
+            vl=ingest(uri(d,path),live=True)
+            worker_options=['-threads','1'] if dense else []
+            width=(1280 if dense else 1920) if main else (416 if dense else 800)
+            quality='4' if main else ('8' if dense else '5')
+            video_filter=LIVE_FILTER.replace('iw,800',f'iw,{width}')
+            if dense:
+                video_filter=video_filter.replace('t*30','t*12')
+                if not main:video_filter+=':flags=fast_bilinear'
             ff=subprocess.Popen(
-                [FF,'-loglevel','error','-i','pipe:0','-an','-vf',LIVE_FILTER,
-                 '-fps_mode','passthrough','-enc_time_base','filter','-q:v','5',
+                [FF,'-loglevel','error','-filter_threads','1',*worker_options,'-i','pipe:0','-an','-vf',video_filter,
+                 '-fps_mode','passthrough','-enc_time_base','filter',*worker_options,'-q:v',quality,
                  '-flush_packets','1','-f','mpjpeg','-boundary_tag','nodra','pipe:1'],
                 stdin=vl.stdout,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,creationflags=HIDE)
+            yield ff,vl
+        finally:
+            kill(ff);kill(vl);media_slots.release()
+
+    def live(self,d,mode='auto'):
+        with self.live_feed(d,mode) as (ff,vl):
             timer=threading.Timer(18,vl.kill);timer.start()
             try:first=ff.stdout.read1(16384)
             finally:timer.cancel()
@@ -307,7 +372,105 @@ class Web(BaseHTTPRequestHandler):
             self.send_response(200);self.send_header('Content-Type','multipart/x-mixed-replace; boundary=nodra');self.end_headers()
             self.wfile.write(first)
             while chunk:=ff.stdout.read1(16384):self.wfile.write(chunk)
-        finally:kill(ff);kill(vl);media_slots.release()
+
+    def wall(self,channels,wall_id='',dense=False):
+        condition=threading.Condition()
+        stopped=threading.Event()
+        pending={}
+        slots={}
+        workers={}
+        dense=dense or len(channels)>6
+        session=(self.session_key(),wall_id)
+
+        def capture(index,key,channel,mode):
+            delay=2
+            reported=False
+            while not stopped.is_set():
+                with condition:
+                    if slots.get(index)!=key:return
+                try:
+                    with self.live_feed(channel,mode,dense) as (ff,vl):
+                        with condition:
+                            if stopped.is_set() or slots.get(index)!=key:return
+                            workers[index]=ff
+                        watchdog=threading.Event()
+                        last_frame=time.monotonic()
+                        def expire_stalled_feed():
+                            while not watchdog.wait(2):
+                                if time.monotonic()-last_frame>=18:
+                                    if ff.poll() is None:ff.kill()
+                                    return
+                        timer=threading.Thread(target=expire_stalled_feed,daemon=True)
+                        timer.start()
+                        try:
+                            while (line:=ff.stdout.readline()):
+                                if not line.lower().startswith(b'content-length:'):continue
+                                size=int(line.partition(b':')[2])
+                                if not 0<size<=2_000_000:break
+                                ff.stdout.readline()
+                                frame=ff.stdout.read(size)
+                                if len(frame)!=size:break
+                                last_frame=time.monotonic()
+                                with condition:
+                                    if stopped.is_set() or slots.get(index)!=key:return
+                                    pending[key]=frame
+                                    condition.notify_all()
+                                if reported:
+                                    log.info('Live channel %d recovered (%s)',channel['channel_id'],mode)
+                                reported=False
+                                delay=2
+                        finally:
+                            watchdog.set()
+                            with condition:
+                                if workers.get(index) is ff:workers.pop(index)
+                except (OSError,ValueError,UserError):
+                    pass
+                with condition:
+                    if stopped.is_set() or slots.get(index)!=key:return
+                    if not reported:
+                        log.warning('Live channel %d unavailable (%s); retrying',channel['channel_id'],mode)
+                        reported=True
+                    pending[key]=b''
+                    condition.notify_all()
+                    condition.wait_for(lambda: stopped.is_set() or slots.get(index)!=key,timeout=delay)
+                delay=min(delay*2,20)
+
+        def replace(index,key,channel,mode):
+            with condition:
+                if stopped.is_set():return
+                previous=slots.get(index)
+                if previous is not None and key<=previous:return
+                pending.pop(previous,None)
+                worker=workers.pop(index,None)
+                slots[index]=key
+                if worker is not None and worker.poll() is None:worker.kill()
+                condition.notify_all()
+                threading.Thread(target=capture,args=(index,key,channel,mode),daemon=True).start()
+
+        self.send_response(200)
+        self.send_header('Content-Type','application/octet-stream')
+        if wall_id:
+            with wall_lock:wall_sessions[session]=replace
+        try:
+            self.end_headers()
+            for index,(key,channel,mode) in channels.items():replace(index,key,channel,mode)
+            while True:
+                with condition:
+                    condition.wait_for(lambda: bool(pending),timeout=1)
+                    batch=list(pending.items())
+                    pending.clear()
+                for key,frame in batch or [(65535,b'')]:
+                    self.wfile.write(struct.pack('!HI',key,len(frame)))
+                    if frame:self.wfile.write(frame)
+        finally:
+            if wall_id:
+                with wall_lock:
+                    if wall_sessions.get(session) is replace:wall_sessions.pop(session)
+            stopped.set()
+            with condition:
+                for worker in workers.values():
+                    if worker.poll() is None:worker.kill()
+                condition.notify_all()
     def dispatch(self,post):
         try:self.handle_api(post)
         except (BrokenPipeError,ConnectionResetError,ConnectionAbortedError,TimeoutError):pass
@@ -350,7 +513,9 @@ class Server(ThreadingHTTPServer):
 
 def run(on_ready=None):
     with Server((str(BIND),PORT),Web,tls_context()) as service:
-        threading.Thread(target=monitor_loop,daemon=True).start()
+        threading.Thread(target=health.network_loop,daemon=True).start()
+        threading.Thread(target=health.mac_loop,daemon=True).start()
+        threading.Thread(target=health.video_loop,daemon=True).start()
         log.info('Nodra VMS started on port %d',PORT)
         if on_ready:
             threading.Thread(target=on_ready,daemon=True).start()

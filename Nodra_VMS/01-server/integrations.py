@@ -1,18 +1,14 @@
-"""ONVIF camera discovery, stream addresses and PRTG monitoring."""
+"""ONVIF camera discovery and stream addresses."""
 import base64
 import hashlib
 import ipaddress
-import json
 import os
-import time
 from datetime import datetime, timezone
 from html import escape
 from urllib import parse, request
 from xml.etree import ElementTree as ET
 
 from security import protect, require
-from settings import log
-from storage import db
 
 class NoRedirect(request.HTTPRedirectHandler):
     def redirect_request(self,*args):return None
@@ -128,27 +124,3 @@ def discover(d,p):
 def uri(d,path):
     auth=parse.quote(d['username'],safe='')+':'+parse.quote(protect(d['secret'],True),safe='')
     return 'rtsp://'+auth+'@'+endpoint(d['ip'])+':'+str(d['rtsp'])+rtsp_path(path)
-
-def poll_sensors(c):
-    cfg=c.execute('SELECT * FROM monitor').fetchone();require(cfg,'ابتدا اتصال PRTG را تنظیم کنید')
-    req=request.Request(cfg['base']+'/api/table.json?content=sensors&columns=objid,status&count=50000',headers={'Authorization':'Bearer '+protect(cfg['secret'],True)})
-    with request.build_opener(NoRedirect()).open(req,timeout=8) as response:data=json.load(response)
-    values={int(v['objid']):int(v.get('status_raw',0)) for v in data['sensors']}
-    for sensor in c.execute('SELECT * FROM sensors').fetchall():
-        code=values.get(sensor['sensor'],0);status={3:'سالم',4:'هشدار',5:'قطع',13:'قطع',14:'قطع'}.get(code,'نامشخص')
-        c.execute('UPDATE sensors SET status=?,checked=CURRENT_TIMESTAMP WHERE channel=?',(status,sensor['channel']))
-        if status!=sensor['status'] and status in ['قطع','هشدار']:c.execute('INSERT INTO events(msg) VALUES(?)',(f"PRTG · {sensor['sensor']} · {status}",))
-
-def monitor_loop():
-    while True:
-        time.sleep(60)
-        try:
-            with db() as c:
-                if c.execute('SELECT 1 FROM monitor').fetchone() and c.execute('SELECT 1 FROM sensors').fetchone():poll_sensors(c)
-        except Exception as error:
-            log.warning('PRTG background refresh failed (%s)',type(error).__name__)
-            with db() as c:
-                c.execute("UPDATE sensors SET status='نامشخص'")
-                msg='PRTG در دسترس نیست'
-                last=c.execute('SELECT msg FROM events ORDER BY id DESC LIMIT 1').fetchone()
-                if not last or last[0]!=msg:c.execute('INSERT INTO events(msg) VALUES(?)',(msg,))

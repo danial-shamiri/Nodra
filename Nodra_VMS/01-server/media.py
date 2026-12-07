@@ -3,12 +3,26 @@ import subprocess
 import sys
 import threading
 from datetime import datetime, timezone
+from functools import lru_cache
 
 from security import require
 from settings import DATA, FF, HIDE, SERVER, log
 from storage import db
 
 media_slots=threading.BoundedSemaphore(32)
+
+@lru_cache(maxsize=1)
+def replay_encoder():
+    result=subprocess.run([FF,'-hide_banner','-encoders'],stdout=subprocess.PIPE,
+                          stderr=subprocess.DEVNULL,text=True,check=True,timeout=5,
+                          creationflags=HIDE)
+    encoders={fields[1] for line in result.stdout.splitlines()
+              if len(fields:=line.split())>1 and fields[0].startswith('V')}
+    if 'libx264' in encoders:
+        return ['-c:v','libx264','-preset','veryfast','-tune','zerolatency']
+    if 'h264_mf' in encoders:
+        return ['-c:v','h264_mf','-b:v','2500k','-bf','0']
+    require(False,'نسخهٔ FFmpeg روی سرور رمزگذار H.264 ندارد.')
 
 def ingest(location, *, live=False):
     encoded = location.encode()
@@ -40,12 +54,16 @@ def kill(process):
 
 
 def archive_path(d,start,end):
-    require(d['archive'],'برای این رکوردر مسیر بازپخش را تنظیم کنید')
-    a=datetime.fromtimestamp(start,timezone.utc);b=datetime.fromtimestamp(end,timezone.utc)
     path=d['archive']
+    if not path and d['stream'].startswith('/cam/realmonitor?'):
+        path='/cam/playback?channel={n}&starttime={start_local}&endtime={end_local}'
+    require(path,'برای این رکوردر مسیر بازپخش را تنظیم کنید')
+    a=datetime.fromtimestamp(start,timezone.utc);b=datetime.fromtimestamp(end,timezone.utc)
     for key,val in [('start',a),('end',b)]:
         path=path.replace('{'+key+'}',val.strftime('%Y%m%dT%H%M%SZ')).replace('{'+key+'_local}',val.astimezone().strftime('%Y_%m_%d_%H_%M_%S'))
-    return path.replace('{n}',str(d['number']))
+    token=d['token'] or ''
+    manual_number=token.removeprefix('manual-') if token.startswith('manual-') else ''
+    return path.replace('{n}',manual_number if manual_number.isdecimal() else str(d['number']))
 def export_job(num,src,duration):
     dest=DATA/(str(num)+'.mp4');pending=dest.with_suffix('.partial');vl=None
     try:
