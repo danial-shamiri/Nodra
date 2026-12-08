@@ -229,3 +229,8 @@ Completed: added Start-LAN.bat and a private-address validating Node launcher, d
 ## 2026-12-06 — Plan archives
 Group plans by building and floor, export CAD drawings and a complete restorable archive, and verify recovery.
 Implemented building/floor/plan naming and offline ZIP export and restore. Saved the active browser's two plans to 04-maps. The first plan contains 23 walls and 17 items; the second is empty. Restored the ZIP through the editor on a separate local origin, exported again, and confirmed matching SHA-256 hashes for the complete editable data and all four drawings. Parsed both SVGs as XML.
+
+## 2026-12-07 · Project handoff record
+
+Planned: create a root Agent.md with the project history, archive workflow, verification results and GitHub push convention.
+Completed: added and verified the root Agent.md handoff report. The report updates are local.
