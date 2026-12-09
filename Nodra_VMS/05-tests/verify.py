@@ -1,8 +1,12 @@
 """Verify account migration, access rules, private assets and video processing."""
+
 import http.client
+import io
 import json
 import os
+import re
 import secrets
+import shutil
 import sqlite3
 import ssl
 import subprocess
@@ -14,17 +18,106 @@ from unittest.mock import patch
 from xml.etree import ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / '01-server'))
+sys.path.insert(0, str(ROOT / "01-server"))
+
+
+def verify_disk_health():
+    import integrations
+
+    hikvision = b"""<hddList xmlns="http://www.hikvision.com/ver20/XMLSchema">
+    <hdd><id>1</id><status>ok</status><freeSpace>75</freeSpace></hdd>
+    <hdd><id>2</id><status>error</status><smartStatus>Fail</smartStatus>
+    <healthPercent>15%</healthPercent><temperature>42</temperature></hdd></hddList>"""
+    dahua = b"list[0].Name=/dev/sda\r\nlist[0].State=Running\r\nlist[0].Detail[0].FreeBytes=30\r\n"
+    device = {"scheme": "https", "ip": "192.0.2.20", "port": 443, "username": "device"}
+    for vendor, response, paths in (
+        ("Hikvision", [io.BytesIO(hikvision)], ["/ISAPI/ContentMgmt/Storage/hdd"]),
+        ("Dahua", [io.BytesIO(b"<html/>"), io.BytesIO(dahua)],
+         ["/ISAPI/ContentMgmt/Storage/hdd", "/cgi-bin/storageDevice.cgi?action=getDeviceAllInfo"]),
+    ):
+        with patch.object(integrations.request, "build_opener") as build:
+            opener = build.return_value
+            opener.open.side_effect = response
+            report = integrations.recorder_disks(device, "test-secret")
+            assert [call.args[0] for call in opener.open.call_args_list] == [
+                "https://192.0.2.20:443" + path for path in paths
+            ]
+            assert report["status"] == "ok" and report["vendor"] == vendor
+            assert report["disks"][0]["health_percent"] is None
+            assert report["disks"][0]["smart"] == ""
+            if vendor == "Hikvision":
+                assert report["disks"][1] == {
+                    "slot": "2", "status": "error", "smart": "Fail",
+                    "health_percent": 15, "temperature_c": 42,
+                }
+            else:
+                assert report["disks"][0]["status"] == "Running"
+    with patch.object(integrations.request, "build_opener") as build:
+        build.return_value.open.side_effect = TimeoutError
+        assert integrations.recorder_disks(device, "test-secret") == {"status": "unavailable", "disks": []}
+
+
+def verify_live_mp4():
+    import live_mp4
+    from media import LIVE_INPUT, replay_encoder
+    from settings import FF
+
+    if not shutil.which(FF):
+        print("SKIP live MP4: FFmpeg is unavailable.")
+        return
+    command = [FF, "-nostdin", "-loglevel", "error"]
+    source = subprocess.check_output(
+        [
+            *command,
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=320x180:rate=15",
+            "-t",
+            "2",
+            *replay_encoder(),
+            "-pix_fmt",
+            "yuv420p",
+            "-g",
+            "15",
+            "-f",
+            "mpegts",
+            "pipe:1",
+        ],
+        timeout=10,
+    )
+    output = subprocess.check_output(
+        [
+            *command,
+            *LIVE_INPUT,
+            "-i",
+            "pipe:0",
+            "-map",
+            "0:v:0",
+            "-an",
+            *live_mp4.COPY_OPTIONS,
+            "pipe:1",
+        ],
+        input=source,
+        timeout=10,
+    )
+    init, *fragments = live_mp4.packets(io.BytesIO(output))
+    codec, _, header = init.partition(b"\0")
+    assert codec.startswith(live_mp4.INIT + b"avc1.")
+    assert fragments[0].startswith(live_mp4.SYNC)
+    assert any(part.startswith(live_mp4.DELTA) for part in fragments)
+    assert header + b"".join(part[1:] for part in fragments) == output
 
 
 def verify(directory):
     data = Path(directory)
-    os.environ['NODRA_DATA'] = directory
-    if os.name != 'nt':
-        os.environ.setdefault('LOCALAPPDATA', directory)
+    os.environ["NODRA_DATA"] = directory
+    os.environ["NODRA_PG_ROOT"] = str(data / "database")
+    if os.name != "nt":
+        os.environ.setdefault("LOCALAPPDATA", directory)
         subprocess.CREATE_NO_WINDOW = 0
-    os.environ['NODRA_BIND'] = '127.0.0.1'
-    for name in ('NODRA_TLS_CERT', 'NODRA_TLS_KEY'):
+    os.environ["NODRA_BIND"] = "127.0.0.1"
+    for name in ("NODRA_TLS_CERT", "NODRA_TLS_KEY"):
         os.environ.pop(name, None)
     from security import hashpw, PASSWORD_ROUNDS, protect
 
@@ -32,172 +125,334 @@ def verify(directory):
     camera_password = secrets.token_urlsafe(24)
     salt = secrets.token_hex(16)
     old_hash = hashpw(password, salt, 250_000)
-    with sqlite3.connect(data / 'vms.sqlite') as old:
-        old.execute('CREATE TABLE users(id INTEGER PRIMARY KEY,name TEXT UNIQUE,role TEXT,salt TEXT,pw TEXT)')
-        old.execute('INSERT INTO users(name,role,salt,pw) VALUES(?,?,?,?)',
-                    ('legacy','admin',salt,old_hash))
+    with sqlite3.connect(data / "vms.sqlite") as old:
+        old.execute(
+            "CREATE TABLE users(id INTEGER PRIMARY KEY,name TEXT UNIQUE,role TEXT,salt TEXT,pw TEXT)"
+        )
+        old.execute(
+            "INSERT INTO users(name,role,salt,pw) VALUES(?,?,?,?)", ("legacy", "admin", salt, old_hash)
+        )
     old.close()
 
     import web
     from storage import camera, db
     from settings import handler
+
     try:
-        native_dpapi = os.name == 'nt'
+        native_dpapi = os.name == "nt"
         if native_dpapi:
             assert protect(protect(camera_password), True) == camera_password
     except OSError as error:
         if error.winerror != 2:
             raise
         native_dpapi = False
-        print('SKIP native DPAPI: Windows user profile unavailable; using a mock for API checks.')
+        print("SKIP native DPAPI: Windows user profile unavailable; using a mock for API checks.")
 
-    cert = os.environ.get('NODRA_TEST_TLS_CERT')
-    key = os.environ.get('NODRA_TEST_TLS_KEY')
+    cert = os.environ.get("NODRA_TEST_TLS_CERT")
+    key = os.environ.get("NODRA_TEST_TLS_KEY")
     context = None
     if cert and key:
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.load_cert_chain(cert, key)
-        web.SCHEME = 'https'
+        web.SCHEME = "https"
 
-    with web.Server(('127.0.0.1', 0), web.Web, context) as server:
+    with web.Server(("127.0.0.1", 0), web.Web, context) as server:
         port = server.server_port
-        host = f'127.0.0.1:{port}'
-        origin = f'{web.SCHEME}://{host}'
+        host = f"127.0.0.1:{port}"
+        origin = f"{web.SCHEME}://{host}"
         web.HOSTS = {host}
         worker = threading.Thread(target=server.serve_forever)
         worker.start()
 
-        def request(path, data=None, cookie='', request_origin=origin):
+        def request(path, data=None, cookie="", request_origin=origin, if_none_match=None):
             if context:
                 trust = ssl.create_default_context(cafile=cert)
-                connection = http.client.HTTPSConnection('127.0.0.1', port, timeout=15, context=trust)
+                connection = http.client.HTTPSConnection("127.0.0.1", port, timeout=15, context=trust)
             else:
-                connection = http.client.HTTPConnection('127.0.0.1', port, timeout=15)
-            headers = {'Cookie': cookie}
+                connection = http.client.HTTPConnection("127.0.0.1", port, timeout=15)
+            headers = {"Cookie": cookie}
+            if if_none_match:
+                headers["If-None-Match"] = if_none_match
             if data is not None:
-                headers['Content-Type'] = 'application/json'
+                headers["Content-Type"] = "application/json"
                 if request_origin:
-                    headers['Origin'] = request_origin
+                    headers["Origin"] = request_origin
             try:
-                connection.request('GET' if data is None else 'POST', path,
-                                   None if data is None else json.dumps(data), headers)
+                connection.request(
+                    "GET" if data is None else "POST",
+                    path,
+                    None if data is None else json.dumps(data),
+                    headers,
+                )
                 response = connection.getresponse()
                 return response.status, dict(response.getheaders()), response.read()
             finally:
                 connection.close()
 
         try:
-            status, headers, body = request('/')
-            assert status == 200 and b'/login.js' in body and b'/dashboard.js' not in body
-            assert headers['Cache-Control'] == 'no-store'
-            assert 'frame-ancestors' in headers['Content-Security-Policy']
-            for filename in ('application.css', 'application.js', 'dashboard.js', 'login.js', 'brand.png'):
-                assert request('/' + filename)[0] == 200
-            login = {'name': 'legacy', 'password': password}
-            assert request('/api/login', login, request_origin=None)[0] == 403
-            assert request('/api/login', login, request_origin='https://invalid.example')[0] == 403
-            assert request('/api/setup', login)[0] == 409
-            status, headers, _ = request('/api/login', login)
-            assert status == 200 and 'HttpOnly' in headers['Set-Cookie']
-            assert ('; Secure' in headers['Set-Cookie']) == bool(context)
-            cookie = headers['Set-Cookie'].split(';')[0]
-            status, _, body = request('/', cookie=cookie)
-            assert status == 200 and b'/dashboard.js' in body and b'/login.js' not in body
-            initial = json.loads(request('/api/state', cookie=cookie)[2])
-            assert not any(initial[key] for key in ('devices','channels','events','cases','clips'))
-            assert request('/sample.mp4', cookie=cookie)[0] == 404
-            for filename in ('01-server/web.py', '04-docs/01-test-guide.md', 'vms.sqlite', 'server.log'):
-                assert request('/' + filename, cookie=cookie)[0] == 404
-            assert request('/api/state')[0] == 401
+            status, headers, body = request("/")
+            assert status == 200 and b"/login.js" in body and b"/dashboard.js" not in body
+            camera_url = re.search(rb'src="(/login-camera\.webp\?v=[^"]+)"', body)[1].decode()
+            asset_status, asset_headers, image = request(camera_url)
+            assert asset_status == 200 and image == (ROOT / "02-web" / "login-camera.webp").read_bytes()
+            assert asset_headers["Cache-Control"] == "public, max-age=31536000, immutable"
+            assert request(camera_url, if_none_match=asset_headers["ETag"])[::2] == (304, b"")
+            assert request("/login-camera.webp?v=old")[1]["Cache-Control"] == "public, no-cache"
+            assert headers["Cache-Control"] == "no-store"
+            assert "frame-ancestors" in headers["Content-Security-Policy"]
+            for filename in (
+                "application.css",
+                "application.js",
+                "dashboard.js",
+                "login.js",
+                "brand.png",
+            ):
+                assert request("/" + filename)[0] == 200
+            login = {"name": "legacy", "password": password}
+            assert request("/api/login", login, request_origin=None)[0] == 403
+            assert request("/api/login", login, request_origin="https://invalid.example")[0] == 403
+            assert request("/api/setup", login)[0] == 409
+            status, headers, _ = request("/api/login", login)
+            assert status == 200 and "HttpOnly" in headers["Set-Cookie"]
+            assert ("; Secure" in headers["Set-Cookie"]) == bool(context)
+            cookie = headers["Set-Cookie"].split(";")[0]
+            status, _, body = request("/", cookie=cookie)
+            assert status == 200 and b"/dashboard.js" in body and b"/login.js" not in body
+            atlas_version = re.search(rb'data-atlas-version="([^"]+)"', body)[1].decode()
+            assert request("/api/session", cookie=cookie)[1]["Cache-Control"] == "no-store"
+            initial = json.loads(request("/api/state", cookie=cookie)[2])
+            assert not any(initial[key] for key in ("devices", "channels", "events", "cases", "clips"))
+            assert request("/sample.mp4", cookie=cookie)[0] == 404
+            for filename in ("01-server/web.py", "04-docs/01-test-guide.md", "vms.sqlite", "server.log"):
+                assert request("/" + filename, cookie=cookie)[0] == 404
+            assert request("/api/state")[0] == 401
             with db() as connection:
-                row = connection.execute('SELECT * FROM users').fetchone()
-                assert row['rounds'] == PASSWORD_ROUNDS and row['salt'] != salt
-                assert row['pw'] == hashpw(password, row['salt']) and row['pw'] != old_hash
-            device = {'name':'test', 'site':'test', 'ip':'127.0.0.1', 'port':80, 'rtsp':554,
-                      'scheme':'http', 'kind':'RTSP','username':'device','password':camera_password,
-                      'path':'/main/{n}', 'sub_path':'/sub/{n}', 'count':2}
+                row = connection.execute("SELECT * FROM users").fetchone()
+                assert row["rounds"] == PASSWORD_ROUNDS and row["salt"] != salt
+                assert row["role"] == "superadmin"
+                assert row["pw"] == hashpw(password, row["salt"]) and row["pw"] != old_hash
+            device = {
+                "name": "test",
+                "site": "test",
+                "ip": "127.0.0.1",
+                "port": 80,
+                "rtsp": 554,
+                "scheme": "http",
+                "kind": "RTSP",
+                "username": "device",
+                "password": camera_password,
+                "path": "/main/{n}",
+                "sub_path": "/sub/{n}",
+                "count": 2,
+            }
             if native_dpapi:
-                device_status = request('/api/device', device, cookie)[0]
+                device_status = request("/api/device", device, cookie)[0]
             else:
                 protected_placeholder = secrets.token_hex(32)
-                with patch.object(web, 'protect', return_value=protected_placeholder) as protect_call:
-                    device_status = request('/api/device', device, cookie)[0]
+                with patch.object(web, "protect", return_value=protected_placeholder) as protect_call:
+                    device_status = request("/api/device", device, cookie)[0]
                     protect_call.assert_called_once_with(camera_password)
             assert device_status == 200
-            assert camera(1)['sub_stream'] == '/sub/1' and camera(2)['stream'] == '/main/2'
+            assert camera(1)["sub_stream"] == "/sub/1" and camera(2)["stream"] == "/main/2"
             with db() as connection:
-                stored = connection.execute('SELECT secret FROM devices').fetchone()[0]
+                stored = connection.execute("SELECT secret FROM devices").fetchone()["secret"]
+                connection.execute("UPDATE channels SET camera_ip=%s WHERE id=1", ("127.0.0.2",))
+            assert request("/api/channelcheck", {"id": 1})[0] == 401
+            with (
+                patch.object(web.health, "ping_camera", return_value="سالم") as ping,
+                patch.object(web.health, "sample_frame", return_value="available") as frame,
+            ):
+                status, _, body = request("/api/channelcheck", {"id": 1}, cookie)
+                assert status == 200 and json.loads(body) == {"ping": "سالم", "video": "available"}
+                ping.assert_called_once_with("127.0.0.2")
+                assert frame.call_args.args[0]["channel_id"] == 1
             assert stored != camera_password
             if native_dpapi:
                 assert protect(stored, True) == camera_password
             else:
                 assert stored == protected_placeholder
-            _, _, body = request('/api/state', cookie=cookie)
+            _, _, body = request("/api/state", cookie=cookie)
             assert stored.encode() not in body and camera_password.encode() not in body
             registered = json.loads(body)
-            assert [row['name'] for row in registered['devices']] == ['test']
-            assert len(registered['channels']) == 2
+            assert [row["name"] for row in registered["devices"]] == ["test"]
+            assert len(registered["channels"]) == 2
+            disk_request = {"id": registered["devices"][0]["id"]}
+            disk_report = {"status": "ok", "vendor": "Hikvision", "disks": []}
+            with (
+                patch.object(web, "recorder_disks", return_value=disk_report) as read_disks,
+                patch.object(web, "protect", return_value=camera_password) as decrypt,
+            ):
+                assert request("/api/diskhealth", disk_request)[0] == 401
+                assert request("/api/diskhealth", cookie=cookie)[0] == 405
+                status, _, body = request("/api/diskhealth", disk_request, cookie)
+                assert status == 200 and json.loads(body) == disk_report
+                assert read_disks.call_args.args[0]["ip"] == device["ip"]
+                assert read_disks.call_args.args[1] == camera_password
+                decrypt.assert_called_once_with(stored, True)
             viewer_password = secrets.token_urlsafe(24)
-            assert request('/api/user', {'name':'view','password':viewer_password,'role':'viewer'}, cookie)[0] == 200
-            _, headers, _ = request('/api/login', {'name':'view','password':viewer_password})
-            viewer = headers['Set-Cookie'].split(';')[0]
-            assert request('/api/logs', cookie=viewer)[0] == 403
-            assert request('/api/device', device, viewer)[0] == 403
-            viewer_state = json.loads(request('/api/state', cookie=viewer)[2])
-            assert len(viewer_state['channels']) == 2 and viewer_state['users'] == []
-            assert 'username' not in viewer_state['devices'][0]
-            assert request('/api/role', {'name':'view','role':'operator'}, cookie)[0] == 200
-            assert request('/api/state', cookie=viewer)[0] == 401
+            assert (
+                request("/api/user", {"name": "view", "password": "short", "role": "user"}, cookie)[0]
+                == 400
+            )
+            assert (
+                request(
+                    "/api/user",
+                    {
+                        "name": "view",
+                        "password": viewer_password,
+                        "role": "user",
+                        "must_change_password": True,
+                    },
+                    cookie,
+                )[0]
+                == 200
+            )
+            _, headers, _ = request("/api/login", {"name": "view", "password": viewer_password})
+            viewer = headers["Set-Cookie"].split(";")[0]
+            assert b"/login.js" in request("/", cookie=viewer)[2]
+            assert request("/api/state", cookie=viewer)[0] == 403
+            assert request("/api/password", {"password": viewer_password}, viewer)[0] == 400
+            new_password = secrets.token_urlsafe(24)
+            status, headers, _ = request("/api/password", {"password": new_password}, viewer)
+            assert status == 200 and request("/api/state", cookie=viewer)[0] == 401
+            viewer = headers["Set-Cookie"].split(";")[0]
+            assert request("/api/login", {"name": "view", "password": viewer_password})[0] == 401
+            assert request("/api/logs", cookie=viewer)[0] == 403
+            assert request("/api/device", device, viewer)[0] == 403
+            assert request("/api/diskhealth", disk_request, viewer)[0] == 403
+            assert request("/api/channelcheck", {"id": 1}, viewer)[0] == 403
+            assert request("/api/clip?id=1", cookie=viewer)[0] == 403
+            assert request("/api/case", {"name": "denied"}, viewer)[0] == 403
+            assert request("/api/audit", cookie=viewer)[0] == 403
+            viewer_state = json.loads(request("/api/state", cookie=viewer)[2])
+            assert len(viewer_state["channels"]) == 2 and viewer_state["users"] == []
+            assert not any(viewer_state[key] for key in ("events", "cases", "clips"))
+            assert "username" not in viewer_state["devices"][0]
+            assert request("/api/role", {"name": "view", "role": "admin"}, cookie)[0] == 200
+            assert request("/api/state", cookie=viewer)[0] == 401
+            _, headers, _ = request("/api/login", {"name": "view", "password": new_password})
+            administrator = headers["Set-Cookie"].split(";")[0]
+            assert request("/api/logs", cookie=administrator)[0] == 403
+            assert request("/api/audit", cookie=administrator)[0] == 200
+            assert "audit" not in json.loads(request("/api/state", cookie=administrator)[2])
+            assert (
+                request(
+                    "/api/user",
+                    {"name": "promotion", "password": password, "role": "superadmin"},
+                    administrator,
+                )[0]
+                == 403
+            )
+            assert request("/api/role", {"name": "legacy", "role": "user"}, administrator)[0] == 403
+            assert (
+                request(
+                    "/api/user",
+                    {"name": "operator", "password": password, "role": "operator"},
+                    administrator,
+                )[0]
+                == 200
+            )
+            _, headers, _ = request("/api/login", {"name": "operator", "password": password})
+            operator = headers["Set-Cookie"].split(";")[0]
+            assert request("/api/logs", cookie=operator)[0] == 403
+            assert request("/api/ack", {"id": 1}, operator)[0] == 403
+            assert request("/api/healthcheck", cookie=operator)[0] == 403
+            assert request("/api/clip?id=1", cookie=operator)[0] == 400
+            assert (
+                request(
+                    "/api/case", {"name": "Recorded by operator", "note": "Persistent entry"}, operator
+                )[0]
+                == 200
+            )
+            operator_state = json.loads(request("/api/state", cookie=operator)[2])
+            assert (
+                operator_state["cases"] and not operator_state["events"] and not operator_state["users"]
+            )
+            assert request("/api/counties")[0] == 401
+            assert request("/api/counties?id=..", cookie=operator)[0] == 404
+            atlas_url = "/api/counties?id=index&v=" + atlas_version
+            status, atlas_headers, body = request(atlas_url, cookie=operator)
+            counties = json.loads(body)
+            assert status == 200 and len({county["id"] for county in counties}) == 484
+            assert atlas_headers["Cache-Control"] == "private, max-age=31536000, immutable"
+            assert atlas_headers["Vary"] == "Cookie"
+            assert request(atlas_url, if_none_match=atlas_headers["ETag"])[0] == 401
+            with patch.object(web.ZipFile, "read", side_effect=AssertionError("cached atlas must not decompress")):
+                assert request(atlas_url, cookie=operator, if_none_match=atlas_headers["ETag"])[::2] == (304, b"")
+            assert request("/api/counties?id=9999", cookie=operator, if_none_match="*")[0] == 404
+            for label in ("تهران", "تبریز", "شیراز", "پلدختر"):
+                county = next(c for c in counties if c["fa"] == label)
+                status, _, body = request(f"/api/counties?id={county['id']}", cookie=operator)
+                detail = json.loads(body)
+                assert status == 200 and detail["boundary"] and len(detail["roads"]) == 3
+                assert all(detail["roads"])
 
-            assert request('/api/export', {'start':1,'end':3,'channel':'demo','name':'sample'}, cookie)[0] == 400
-            assert request('/api/case', {'name':'Recorded by operator','note':'Persistent entry'}, cookie)[0] == 200
-            assert request('/api/logout', {}, cookie)[0] == 200
-            assert request('/api/state', cookie=cookie)[0] == 401
-            assert b'/login.js' in request('/', cookie=cookie)[2]
-            status, headers, _ = request('/api/login', login)
+            assert (
+                request(
+                    "/api/export", {"start": 1, "end": 3, "channel": "demo", "name": "sample"}, cookie
+                )[0]
+                == 400
+            )
+            assert request("/api/logout", {}, cookie)[0] == 200
+            assert request("/api/state", cookie=cookie)[0] == 401
+            assert b"/login.js" in request("/", cookie=cookie)[2]
+            status, headers, _ = request("/api/login", login)
             assert status == 200
-            cookie = headers['Set-Cookie'].split(';')[0]
-            persisted = json.loads(request('/api/state', cookie=cookie)[2])
-            assert [item['name'] for item in persisted['cases']] == ['Recorded by operator']
-            assert not persisted['clips']
-            invalid = {'name':'legacy','password':secrets.token_urlsafe(24)}
+            cookie = headers["Set-Cookie"].split(";")[0]
+            persisted = json.loads(request("/api/state", cookie=cookie)[2])
+            assert [item["name"] for item in persisted["cases"]] == ["Recorded by operator"]
+            assert not persisted["clips"]
+            invalid = {"name": "legacy", "password": secrets.token_urlsafe(24)}
             for _ in range(10):
-                assert request('/api/login', invalid)[0] == 401
-            assert request('/api/login', invalid)[0] == 429
+                assert request("/api/login", invalid)[0] == 401
+            assert request("/api/login", invalid)[0] == 429
         finally:
             server.shutdown()
             worker.join()
 
     import integrations
+
     profiles = ET.fromstring("""
     <Response>
       <Profiles token="main"><Name>Main</Name><VideoSourceConfiguration><SourceToken>a</SourceToken></VideoSourceConfiguration><VideoEncoderConfiguration><Resolution><Width>1920</Width><Height>1080</Height></Resolution></VideoEncoderConfiguration></Profiles>
       <Profiles token="sub"><Name>SubStream</Name><VideoSourceConfiguration><SourceToken>a</SourceToken></VideoSourceConfiguration><VideoEncoderConfiguration><Resolution><Width>640</Width><Height>480</Height></Resolution></VideoEncoderConfiguration></Profiles>
     </Response>""")
-    caps = ET.fromstring('<Response><Media><XAddr>http://camera/media</XAddr></Media></Response>')
-    main = ET.fromstring('<Response><Uri>rtsp://camera/main</Uri></Response>')
-    sub = ET.fromstring('<Response><Uri>rtsp://camera/sub</Uri></Response>')
-    with patch.object(integrations, 'xmlcall', side_effect=(caps, profiles, ET.fromstring("<Services/>"), main, sub)):
-        assert integrations.discover({}, camera_password) == [('a','Main','/main','/sub','')]
-    services = ET.fromstring('<Services><Service><Namespace>http://www.onvif.org/ver10/recording/wsdl</Namespace><XAddr>http://nvr/recording</XAddr></Service></Services>')
-    records = ET.fromstring('''<Records><RecordingItem><RecordingToken>rec</RecordingToken>
-        <Configuration><Source><Address>192.0.2.21</Address></Source></Configuration></RecordingItem></Records>''')
-    jobs = ET.fromstring('''<Jobs><JobConfiguration><RecordingToken>rec</RecordingToken>
+    caps = ET.fromstring("<Response><Media><XAddr>http://camera/media</XAddr></Media></Response>")
+    main = ET.fromstring("<Response><Uri>rtsp://camera/main</Uri></Response>")
+    sub = ET.fromstring("<Response><Uri>rtsp://camera/sub</Uri></Response>")
+    with patch.object(
+        integrations, "xmlcall", side_effect=(caps, profiles, ET.fromstring("<Services/>"), main, sub)
+    ):
+        assert integrations.discover({}, camera_password) == [("a", "Main", "/main", "/sub", "")]
+    services = ET.fromstring(
+        "<Services><Service><Namespace>http://www.onvif.org/ver10/recording/wsdl</Namespace><XAddr>http://nvr/recording</XAddr></Service></Services>"
+    )
+    records = ET.fromstring("""<Records><RecordingItem><RecordingToken>rec</RecordingToken>
+        <Configuration><Source><Address>192.0.2.21</Address></Source></Configuration></RecordingItem></Records>""")
+    jobs = ET.fromstring("""<Jobs><JobConfiguration><RecordingToken>rec</RecordingToken>
         <Source><SourceToken Type="http://www.onvif.org/ver10/schema/Profile"><Token>sub</Token>
-        </SourceToken></Source></JobConfiguration></Jobs>''')
-    with patch.object(integrations, 'xmlcall', side_effect=(caps, profiles, services, records, jobs, main, sub)):
-        assert integrations.discover({'ip':'192.0.2.10'}, camera_password)[0][-1] == '192.0.2.21'
+        </SourceToken></Source></JobConfiguration></Jobs>""")
+    with patch.object(
+        integrations, "xmlcall", side_effect=(caps, profiles, services, records, jobs, main, sub)
+    ):
+        assert integrations.discover({"ip": "192.0.2.10"}, camera_password)[0][-1] == "192.0.2.21"
 
-    env = dict(os.environ, NODRA_BIND='192.0.2.1')
-    launcher = str(ROOT/'01-server'/'launch.py')
-    args = [sys.executable, '-B', launcher]
-    if os.name != 'nt':
-        args = [sys.executable, '-B', '-c',
-                'import subprocess,runpy,sys; subprocess.CREATE_NO_WINDOW=0; '
-                'sys.path.insert(0,sys.argv[1]); runpy.run_path(sys.argv[2],run_name="__main__")',
-                str(ROOT/'01-server'), launcher]
+    env = dict(os.environ, NODRA_BIND="192.0.2.1")
+    launcher = str(ROOT / "01-server" / "launch.py")
+    args = [sys.executable, "-B", launcher]
+    if os.name != "nt":
+        args = [
+            sys.executable,
+            "-B",
+            "-c",
+            "import subprocess,runpy,sys; subprocess.CREATE_NO_WINDOW=0; "
+            'sys.path.insert(0,sys.argv[1]); runpy.run_path(sys.argv[2],run_name="__main__")',
+            str(ROOT / "01-server"),
+            launcher,
+        ]
     start = subprocess.run(args, env=env, capture_output=True, timeout=10)
-    assert start.returncode and b'LAN requires' in start.stderr
+    assert start.returncode and b"LAN requires" in start.stderr
+    verify_live_mp4()
     handler.close()
     for file in data.iterdir():
         if file.is_file():
@@ -205,11 +460,18 @@ def verify(directory):
             assert password.encode() not in content and camera_password.encode() not in content
 
 
-if __name__ == '__main__':
-    with tempfile.TemporaryDirectory(prefix='nodra-verify-') as directory:
+if __name__ == "__main__":
+    verify_disk_health()
+    with tempfile.TemporaryDirectory(prefix="nodra-verify-") as directory:
         try:
             verify(directory)
         finally:
-            if 'settings' in sys.modules:
-                sys.modules['settings'].handler.close()
-    print('PASS: password migration, protected device secrets, access controls, stream selection, real data persistence, login screen and LAN TLS requirement.')
+            if "postgres_local" in sys.modules:
+                from postgres_local import command, CLUSTER
+
+                command("pg_ctl", "stop", "-w", "-D", CLUSTER)
+            if "settings" in sys.modules:
+                sys.modules["settings"].handler.close()
+    print(
+        "PASS: password migration, protected device secrets, access controls, stream selection, real data persistence, login screen and LAN TLS requirement."
+    )

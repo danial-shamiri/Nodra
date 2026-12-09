@@ -1,26 +1,47 @@
 <!doctype html>
 <html lang="fa" dir="rtl">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>ورود | نودرا VMS</title>
-  <link rel="stylesheet" href="/application.css">
-  <script src="/language.js" defer></script>
-  <script src="/login.js" defer></script>
-</head>
-<body class="login-page">
-  <main class="login-shell">
-    <section class="pane login-card" aria-labelledby="login-title">
-      <div class="brand login-brand"><img src="/brand.png" alt="نودرا"><span class="mono">VMS</span></div>
-      <h1 id="login-title">Login</h1>
-      <p class="mut" id="login-description" hidden></p>
-      <form id="login-form" method="post">
-        <label>نام کاربری<input name="name" autocomplete="username" maxlength="100" required></label>
-        <label>رمز عبور<input name="password" type="password" autocomplete="current-password" maxlength="512" required></label>
-        <p class="feedback" id="login-status" role="status" aria-live="polite"></p>
-        <button class="primary" type="submit" disabled>ورود</button>
-      </form>
-    </section>
-  </main>
-</body>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>ورود | نودرا VMS</title>
+    <link rel="stylesheet" href="/application.css" />
+    <script src="/language.js" defer></script>
+    <script src="/login.js" defer></script>
+  </head>
+  <body class="login-page">
+    <main class="login-shell">
+      <div class="login-layout">
+        <section class="login-card" aria-labelledby="login-title">
+          <div class="brand login-brand"><img src="/brand.png" alt="" /><b dir="ltr">Nodra VMS</b></div>
+          <div class="login-content">
+            <h1 id="login-title">ورود</h1>
+            <p class="mut" id="login-description" hidden></p>
+            <form id="login-form" method="post">
+              <label
+                >نام کاربری<input name="name" autocomplete="username" maxlength="100" required
+              /></label>
+              <label
+                >رمز عبور<input
+                  name="password"
+                  type="password"
+                  autocomplete="current-password"
+                  maxlength="512"
+                  required
+              /></label>
+              <p class="feedback" id="login-status" role="status" aria-live="polite"></p>
+              <button class="primary" type="submit" disabled>ورود</button>
+            </form>
+          </div>
+        </section>
+        <div class="login-visual" aria-hidden="true">
+          <img
+            src="/login-camera.webp"
+            alt=""
+            width="960"
+            height="960"
+          />
+        </div>
+      </div>
+    </main>
+  </body>
 </html>

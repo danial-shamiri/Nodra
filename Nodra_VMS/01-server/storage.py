@@ -1,48 +1,89 @@
-"""SQLite schema, migrations and audit records."""
-import sqlite3
-from contextlib import contextmanager
+"""Initialize PostgreSQL and import legacy SQLite records in one transaction."""
 
-from settings import DATA, log
+import sqlite3
+from contextlib import closing
+from itertools import zip_longest
+
+from psycopg import sql
+
+from postgres_local import db
+from settings import DATA, SERVER, log
 from security import require
 
-@contextmanager
-def db():
-    connection=sqlite3.connect(DATA/'vms.sqlite',timeout=10)
-    connection.row_factory=sqlite3.Row
-    try:
-        with connection:
-            yield connection
-    finally:
-        connection.close()
+TABLES = ("users", "devices", "channels", "events", "cases", "clips", "audit")
+
+
+def import_legacy(c, path):
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as source:
+        source.execute("BEGIN")
+        tables = {r[0] for r in source.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        unknown = tables - set(TABLES) - {"sqlite_sequence"}
+        for retired in ("monitor", "sensors"):
+            if retired in unknown and not source.execute(f"SELECT 1 FROM {retired} LIMIT 1").fetchone():
+                unknown.remove(retired)
+        if unknown:
+            raise RuntimeError(f"Unexpected legacy tables: {unknown}")
+        for table in TABLES:
+            if table not in tables:
+                continue
+            query = f"SELECT * FROM {table} ORDER BY id"
+            records = source.execute(query)
+            columns = [col[0] for col in records.description]
+            fields = sql.SQL(",").join(map(sql.Identifier, columns))
+            with c.cursor() as cursor:
+                cursor.executemany(
+                    sql.SQL("INSERT INTO {} ({}) VALUES ({})").format(
+                        sql.Identifier(table),
+                        fields,
+                        sql.SQL(",").join([sql.Placeholder()] * len(columns)),
+                    ),
+                    records,
+                )
+            copied = c.execute(
+                sql.SQL("SELECT {} FROM {} ORDER BY id").format(fields, sql.Identifier(table))
+            )
+            if any(
+                row != tuple(copy.values())
+                for row, copy in zip_longest(source.execute(query), copied, fillvalue={})
+            ):
+                raise RuntimeError(f"Migration verification failed for {table}")
+            maximum = c.execute(f"SELECT max(id) AS n FROM {table}").fetchone()["n"]
+            if table == "channels" and "sqlite_sequence" in tables:
+                seq = source.execute("SELECT seq FROM sqlite_sequence WHERE name='channels'").fetchone()
+                maximum = max(maximum or 0, seq[0] if seq else 0)
+            if maximum:
+                c.execute("SELECT setval(pg_get_serial_sequence(%s, 'id'), %s)", (table, maximum))
 
 
 with db() as c:
-    c.execute('PRAGMA journal_mode=WAL')
-    c.executescript("""
-    CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY,name TEXT UNIQUE,role TEXT,salt TEXT,pw TEXT);
-    CREATE TABLE IF NOT EXISTS devices(id INTEGER PRIMARY KEY,name TEXT,site TEXT,ip TEXT,port INTEGER,rtsp INTEGER,scheme TEXT,username TEXT,secret TEXT,kind TEXT,path TEXT,archive TEXT);
-    CREATE TABLE IF NOT EXISTS channels(id INTEGER PRIMARY KEY AUTOINCREMENT,device INTEGER,token TEXT,name TEXT,path TEXT,UNIQUE(device,token));
-    CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY,at TEXT DEFAULT CURRENT_TIMESTAMP,msg TEXT,ack INTEGER DEFAULT 0);
-    CREATE TABLE IF NOT EXISTS cases(id INTEGER PRIMARY KEY,name TEXT,note TEXT,at TEXT DEFAULT CURRENT_TIMESTAMP);
-    CREATE TABLE IF NOT EXISTS clips(id INTEGER PRIMARY KEY,case_id INTEGER,name TEXT,file TEXT,state TEXT,at TEXT DEFAULT CURRENT_TIMESTAMP);
-    CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY,at TEXT DEFAULT CURRENT_TIMESTAMP,actor TEXT,msg TEXT);
-    """)
-    c.execute('BEGIN IMMEDIATE')
-    for table in ('devices','channels'):
-        if not any(row['name']=='sub_path' for row in c.execute(f'PRAGMA table_info({table})')):
-            c.execute(f"ALTER TABLE {table} ADD COLUMN sub_path TEXT NOT NULL DEFAULT ''")
-    if not any(row['name']=='camera_ip' for row in c.execute('PRAGMA table_info(channels)')):
-        c.execute("ALTER TABLE channels ADD COLUMN camera_ip TEXT NOT NULL DEFAULT ''")
-    if not any(row['name']=='rounds' for row in c.execute('PRAGMA table_info(users)')):
-        c.execute('ALTER TABLE users ADD COLUMN rounds INTEGER NOT NULL DEFAULT 250000')
-    c.execute('CREATE INDEX IF NOT EXISTS clips_case ON clips(case_id)')
-    c.execute('CREATE INDEX IF NOT EXISTS channels_device_id ON channels(device,id)')
+    c.execute("SELECT pg_advisory_xact_lock(19836127)")
+    fresh = c.execute("SELECT to_regclass('public.users') AS t").fetchone()["t"] is None
+    c.execute((SERVER / "schema.sql").read_text(encoding="utf-8"))
+    if fresh and (DATA / "vms.sqlite").exists():
+        import_legacy(c, DATA / "vms.sqlite")
+    c.execute("UPDATE users SET role='user' WHERE role='viewer'")
+    if not c.execute("SELECT 1 FROM users WHERE role='superadmin'").fetchone():
+        c.execute("""UPDATE users SET role='superadmin' WHERE id=(
+                     SELECT id FROM users WHERE role='admin' ORDER BY id LIMIT 1)""")
+    c.execute("CREATE INDEX IF NOT EXISTS clips_case ON clips(case_id)")
+    c.execute("CREATE INDEX IF NOT EXISTS channels_device_id ON channels(device,id)")
     c.execute("UPDATE clips SET state='متوقف شد' WHERE state='در حال آماده‌سازی'")
 
-def audit(c,user,msg):
-    c.execute('INSERT INTO audit(actor,msg) VALUES(?,?)',(user,msg))
-    log.info('Audit: %s',msg)
-def rows(c,sql):return [dict(r) for r in c.execute(sql)]
+
+def audit(c, user, msg):
+    c.execute("INSERT INTO audit(actor,msg) VALUES(%s,%s)", (user, msg))
+    log.info("Audit: %s", msg)
+
+
+def rows(c, sql):
+    return [dict(r) for r in c.execute(sql)]
+
+
 def camera(cid):
-    with db() as c:r=c.execute('SELECT devices.*,(SELECT COUNT(*) FROM channels other WHERE other.device=devices.id AND other.id<=channels.id) AS number,channels.id AS channel_id,channels.token,channels.camera_ip,channels.path AS stream,channels.sub_path AS sub_stream FROM channels JOIN devices ON device=devices.id WHERE channels.id=?',(cid,)).fetchone()
-    require(r,'کانال یافت نشد');return dict(r)
+    with db() as c:
+        r = c.execute(
+            "SELECT devices.*,(SELECT COUNT(*) FROM channels other WHERE other.device=devices.id AND other.id<=channels.id) AS number,channels.id AS channel_id,channels.token,channels.camera_ip,channels.path AS stream,channels.sub_path AS sub_stream FROM channels JOIN devices ON device=devices.id WHERE channels.id=%s",
+            (cid,),
+        ).fetchone()
+    require(r, "کانال یافت نشد")
+    return dict(r)

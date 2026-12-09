@@ -1,4 +1,5 @@
 """Password verification and Windows data protection."""
+
 import base64
 import hashlib
 import hmac
@@ -7,32 +8,52 @@ import threading
 import time
 
 PASSWORD_ROUNDS = 600_000
+ROLES = ("superadmin", "admin", "operator", "user")
+MANAGED_ROLES = {
+    "superadmin": frozenset(ROLES),
+    "admin": frozenset(("operator", "user")),
+}
+
+
 class UserError(ValueError):
     """An error message safe to display in the browser."""
 
 
-def require(ok,msg):
+def require(ok, msg):
     if not ok:
         raise UserError(msg)
-def field(d,k):
-    val=str(d.get(k,'')).strip()
-    require(bool(val) and len(val)<=500,'فیلد الزامی یا طول مقدار نامعتبر است')
-    return val
-def hashpw(password, salt, rounds=PASSWORD_ROUNDS):
-    return hashlib.pbkdf2_hmac('sha256', password.encode(), bytes.fromhex(salt), rounds).hex()
 
-def protect(value,decode=False):
+
+def field(d, k):
+    val = str(d.get(k, "")).strip()
+    require(bool(val) and len(val) <= 500, "فیلد الزامی یا طول مقدار نامعتبر است")
+    return val
+
+
+def hashpw(password, salt, rounds=PASSWORD_ROUNDS):
+    return hashlib.pbkdf2_hmac("sha256", password.encode(), bytes.fromhex(salt), rounds).hex()
+
+
+def protect(value, decode=False):
     import ctypes as ct
     from ctypes import wintypes
+
     class Blob(ct.Structure):
-        _fields_=[('size',wintypes.DWORD),('ptr',ct.c_void_p)]
-    raw=base64.b64decode(value) if decode else value.encode()
-    buf=ct.create_string_buffer(raw);src=Blob(len(raw),ct.cast(buf,ct.c_void_p));out=Blob()
-    fn=ct.windll.crypt32.CryptUnprotectData if decode else ct.windll.crypt32.CryptProtectData
-    if not fn(ct.byref(src),None,None,None,None,1,ct.byref(out)):raise ct.WinError()
-    try:result=ct.string_at(out.ptr,out.size)
-    finally:ct.windll.kernel32.LocalFree(ct.c_void_p(out.ptr))
+        _fields_ = [("size", wintypes.DWORD), ("ptr", ct.c_void_p)]
+
+    raw = base64.b64decode(value) if decode else value.encode()
+    buf = ct.create_string_buffer(raw)
+    src = Blob(len(raw), ct.cast(buf, ct.c_void_p))
+    out = Blob()
+    fn = ct.windll.crypt32.CryptUnprotectData if decode else ct.windll.crypt32.CryptProtectData
+    if not fn(ct.byref(src), None, None, None, None, 1, ct.byref(out)):
+        raise ct.WinError()
+    try:
+        result = ct.string_at(out.ptr, out.size)
+    finally:
+        ct.windll.kernel32.LocalFree(ct.c_void_p(out.ptr))
     return result.decode() if decode else base64.b64encode(result).decode()
+
 
 SESSION_SECONDS = 8 * 60 * 60
 MAX_SESSIONS = 1024
@@ -63,9 +84,9 @@ def clear_login_attempts(address):
 
 
 def check_password(password, row):
-    salt = row['salt'] if row else '00' * 16
-    rounds = row['rounds'] if row else PASSWORD_ROUNDS
-    expected = row['pw'] if row else '0' * 64
+    salt = row["salt"] if row else "00" * 16
+    rounds = row["rounds"] if row else PASSWORD_ROUNDS
+    expected = row["pw"] if row else "0" * 64
     return hmac.compare_digest(hashpw(password, salt, rounds), expected) and row is not None
 
 
@@ -97,5 +118,5 @@ def revoke_session(key):
 
 def revoke_user(name):
     with state_lock:
-        for key in [key for key, (account, _) in sessions.items() if account['name'] == name]:
+        for key in [key for key, (account, _) in sessions.items() if account["name"] == name]:
             del sessions[key]
