@@ -18,10 +18,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib import parse
 from zipfile import ZipFile
 
+import backups
 import health
 import live_mp4
 from integrations import discover, recorder_disks, rtsp_path, uri
-from media import LIVE_INPUT, archive_path, export_job, ingest, kill, media_slots, replay_encoder
+from media import LIVE_INPUT, archive_path, export_job, ingest, kill, media_slots
 from security import (
     MANAGED_ROLES,
     PASSWORD_ROUNDS,
@@ -66,6 +67,15 @@ PUBLIC_FILES = {
     "/brand.png": ("brand.png", "image/png"),
     "/login-camera.webp": ("login-camera.webp", "image/webp"),
 }
+MAP_MODELS = {
+    "factory": PUBLIC.parent / "06-design" / "nodra-factory.png",
+    **{
+        str(floors): PUBLIC.parent / "06-design" / "model-01" / f"nodra-{floors:02}.png"
+        for floors in range(1, 11)
+    },
+}
+for model, asset in MAP_MODELS.items():
+    PUBLIC_FILES[f"/map-model-{model}.png"] = (asset, "image/png")
 CACHE_ATLAS = "iran-counties.pack"
 ASSET_REFERENCE = re.compile(rb'(src|href)="(/[^"?#]+)"')
 MAX_REPLAY_SECONDS = 2 * 24 * 60 * 60
@@ -266,7 +276,7 @@ class Web(BaseHTTPRequestHandler):
             user = self.user()
             if user:
                 account = c.execute("SELECT * FROM users WHERE name=%s", (user["name"],)).fetchone()
-                if not account or account["role"] != user["role"]:
+                if not account or account["role"] != user["role"] or account["salt"] != user.get("credential"):
                     revoke_session(self.session_key())
                     user = None
             pending = bool(
@@ -278,7 +288,7 @@ class Web(BaseHTTPRequestHandler):
             if route == "/api/session" and not post:
                 return self.reply(
                     {
-                        "user": user,
+                        "user": {key: user[key] for key in ("name", "role")} if user else None,
                         "must_change_password": pending,
                         "setup": LOCAL and not c.execute("SELECT 1 FROM users LIMIT 1").fetchone(),
                     }
@@ -294,6 +304,8 @@ class Web(BaseHTTPRequestHandler):
                 if route == "/api/password" and post and account["must_change_password"]:
                     return self.change_initial_password(c, account, d)
                 return self.reply({"error": "ابتدا رمز عبور خود را تغییر دهید."}, 403)
+            if route == "/api/change-password" and post:
+                return self.change_account_password(c, account, d)
             if route == "/api/counties" and not post:
                 record = q.get("id", ["index"])[0]
                 if record != "index" and not re.fullmatch(r"[0-9]{1,4}", record):
@@ -320,6 +332,25 @@ class Web(BaseHTTPRequestHandler):
                 self.wfile.write(data)
                 return
             role = user["role"]
+            if route == "/api/backups/folders" and post:
+                if role != "superadmin":
+                    return self.reply({}, 403)
+                if d.get("native") is True:
+                    same_host = self.client_address[0] == self.connection.getsockname()[0]
+                    return self.reply(backups.native_folder() if same_host else {"native": False})
+                target = d.get("path", "")
+                require(isinstance(target, str), "مسیر کامل پوشه را وارد کنید.")
+                return self.reply(backups.local_folders(target.strip()))
+            if route == "/api/backups":
+                if role != "superadmin":
+                    return self.reply({}, 403)
+                if not post:
+                    return self.reply(backups.history())
+                target = d.get("path", "")
+                require(isinstance(target, str), "مسیر کامل پوشه را وارد کنید.")
+                job = backups.start(d.get("kind"), target.strip(), user["name"])
+                audit(c, user["name"], "شروع پشتیبان‌گیری پایگاه داده")
+                return self.reply(job, 202)
             admin = role in MANAGED_ROLES
             can_export = admin or role == "operator"
             if (
@@ -335,6 +366,7 @@ class Web(BaseHTTPRequestHandler):
                         "/api/device",
                         "/api/test",
                         "/api/diskhealth",
+                        "/api/map-layout",
                         "/api/remove",
                         "/api/rename",
                         "/api/ack",
@@ -344,6 +376,37 @@ class Web(BaseHTTPRequestHandler):
                 or (route in ("/api/clip", "/api/export", "/api/case") and not can_export)
             ):
                 return self.reply({"error": "دسترسی کافی ندارید"}, 403)
+            if route == "/api/map-layout" and post:
+                items = d.get("items")
+                require(isinstance(items, list) and len(items) <= 200, "حداکثر ۲۰۰ سازه مجاز است.")
+                require(type(d.get("revision")) is int, "نسخه نقشه نامعتبر است.")
+                device_ids = {row["id"] for row in c.execute("SELECT id FROM devices")}
+                assigned = set()
+                for item in items:
+                    require(
+                        isinstance(item, dict) and set(item) == {"model", "x", "z", "name", "recorders"}
+                        and isinstance(item["model"], str) and item["model"] in MAP_MODELS
+                        and isinstance(item["name"], str) and 0 < len(item["name"].strip()) <= 80
+                        and isinstance(item["recorders"], list)
+                        and all(type(item[key]) in (int, float) and -4 <= item[key] <= 4
+                                for key in ("x", "z")),
+                        "مشخصات سازه نامعتبر است.",
+                    )
+                    item["name"] = item["name"].strip()
+                    for recorder in item["recorders"]:
+                        require(type(recorder) is int and recorder in device_ids and recorder not in assigned,
+                                "رکوردر نامعتبر یا تکراری است.")
+                        assigned.add(recorder)
+                saved = c.execute(
+                    "UPDATE dashboard_map SET items=%s::jsonb, revision=revision+1 "
+                    "WHERE id=1 AND revision=%s RETURNING revision, items",
+                    (json.dumps(items), d["revision"]),
+                ).fetchone()
+                if not saved:
+                    return self.reply({"error": "نقشه تغییر کرده است. صفحه را تازه کنید."}, 409)
+                audit(c, user["name"], "ذخیرهٔ نقشه")
+                c.commit()
+                return self.reply(dict(saved))
             if route == "/api/diskhealth":
                 if not post:
                     return self.reply({}, 405)
@@ -361,9 +424,10 @@ class Web(BaseHTTPRequestHandler):
                     disk_check_slots.release()
             if route == "/api/channelcheck" and post:
                 channel = camera(int(d["id"]))
+                checked_at = time.time()
                 ping = health.ping_camera(channel["camera_ip"]) if channel["camera_ip"] else ""
                 if ping:
-                    health.ping_status[channel["camera_ip"]] = ping
+                    health.save_ping({channel["camera_ip"]: ping}, checked_at)
                 return self.reply(
                     {"ping": ping, "video": health.check_video(channel["channel_id"]) or "skipped"}
                 )
@@ -378,18 +442,20 @@ class Web(BaseHTTPRequestHandler):
             if route == "/api/state" and not post:
                 channels = rows(
                     c,
-                    "SELECT channels.id,device,name,"
-                    "(length(channels.sub_path)>0) AS has_sub,camera_ip,"
-                    "channels.path AS stream,channels.sub_path AS sub_stream "
-                    "FROM channels",
+                    """SELECT channels.id, device, name, (length(sub_path)>0) AS has_sub, camera_ip,
+                       CASE WHEN ping_ip=camera_ip THEN COALESCE(ping_status,'') ELSE '' END AS ping_status,
+                       CASE WHEN mac_ip=camera_ip THEN COALESCE(camera_mac,'') ELSE '' END AS camera_mac,
+                       CASE WHEN video_ip=camera_ip AND video_path=path AND video_sub_path=sub_path
+                            THEN COALESCE(video_status,'') ELSE '' END AS video_status
+                       FROM channels LEFT JOIN channel_monitoring ON channel_id=channels.id
+                       ORDER BY channels.id""",
                 )
                 for channel in channels:
-                    channel.update(health.channel_health(channel))
-                    del channel["stream"], channel["sub_stream"]
                     if not admin:
                         channel["camera_ip"] = channel["camera_mac"] = ""
                 return self.reply(
                     {
+                        "mapLayout": dict(c.execute("SELECT revision, items FROM dashboard_map WHERE id=1").fetchone()),
                         "devices": rows(
                             c,
                             "SELECT id,name,site,kind,"
@@ -686,19 +752,21 @@ class Web(BaseHTTPRequestHandler):
                 if connection.execute("SELECT 1 FROM users LIMIT 1").fetchone():
                     return self.reply({}, 409)
                 role = "superadmin"
-                self.adduser(connection, name, password, role)
+                salt = self.adduser(connection, name, password, role)
             else:
                 row = connection.execute("SELECT * FROM users WHERE name=%s", (name,)).fetchone()
                 if not check_password(password, row):
                     return self.reply({"error": "نام کاربری یا رمز عبور صحیح نیست."}, 401)
                 role = row["role"]
                 must_change = bool(row["must_change_password"])
+                salt = row["salt"]
                 if row["rounds"] < PASSWORD_ROUNDS:
                     salt = secrets.token_hex(16)
-                    connection.execute(
+                    updated = connection.execute(
                         "UPDATE users SET salt=%s,pw=%s,rounds=%s WHERE id=%s AND pw=%s",
                         (salt, hashpw(password, salt), PASSWORD_ROUNDS, row["id"], row["pw"]),
                     )
+                    require(updated.rowcount == 1, "لطفاً دوباره وارد شوید.")
             audit(connection, name, "ورود")
             connection.commit()
             clear_login_attempts(address)
@@ -706,7 +774,7 @@ class Web(BaseHTTPRequestHandler):
             account = {"name": name, "role": role}
             if must_change:
                 account["must_change_password"] = True
-            key = create_session(account)
+            key = create_session({**account, "credential": salt})
             return self.reply(account, cookie=self.session_cookie(key, SESSION_SECONDS))
         finally:
             password_slots.release()
@@ -719,6 +787,7 @@ class Web(BaseHTTPRequestHandler):
             "INSERT INTO users(name,role,salt,pw,rounds,must_change_password) VALUES(%s,%s,%s,%s,%s,%s)",
             (name, role, salt, hashpw(password, salt), PASSWORD_ROUNDS, int(must_change)),
         )
+        return salt
 
     def change_initial_password(self, c, account, data):
         password = field(data, "password")
@@ -737,57 +806,75 @@ class Web(BaseHTTPRequestHandler):
             audit(c, account["name"], "تغییر رمز اولیه")
             c.commit()
             revoke_user(account["name"])
-            key = create_session({"name": account["name"], "role": account["role"]})
+            key = create_session({"name": account["name"], "role": account["role"], "credential": salt})
+            return self.reply({"ok": True}, cookie=self.session_cookie(key, SESSION_SECONDS))
+        finally:
+            password_slots.release()
+
+    def change_account_password(self, c, account, data):
+        old = field(data, "current_password")
+        password = field(data, "password")
+        require(password == field(data, "confirm_password"), "تکرار رمز جدید با رمز جدید یکسان نیست.")
+        require(len(password) >= 12, "رمز عبور باید حداقل ۱۲ کاراکتر باشد.")
+        require(old != password, "رمز جدید باید با رمز فعلی متفاوت باشد.")
+        attempt = ("change-password", account["name"], self.client_address[0])
+        if not allow_login(attempt) or not password_slots.acquire(False):
+            return self.reply({"error": "کمی بعد دوباره تلاش کنید."}, 429)
+        try:
+            if not check_password(old, account):
+                return self.reply({"error": "رمز فعلی صحیح نیست."}, 400)
+            salt = secrets.token_hex(16)
+            updated = c.execute(
+                "UPDATE users SET salt=%s,pw=%s,rounds=%s WHERE id=%s AND pw=%s AND must_change_password=0",
+                (salt, hashpw(password, salt), PASSWORD_ROUNDS, account["id"], account["pw"]),
+            )
+            require(updated.rowcount == 1, "لطفاً دوباره وارد شوید.")
+            audit(c, account["name"], "تغییر رمز عبور")
+            c.commit()
+            clear_login_attempts(attempt)
+            revoke_user(account["name"])
+            key = create_session({"name": account["name"], "role": account["role"], "credential": salt})
             return self.reply({"ok": True}, cookie=self.session_cookie(key, SESSION_SECONDS))
         finally:
             password_slots.release()
 
     def replay(self, url, duration):
-        encoder = replay_encoder()
         require(media_slots.acquire(False), "ظرفیت پخش تکمیل است")
         vl = ff = timer = None
         try:
             vl = ingest(url)
             ff = subprocess.Popen(
-                [
-                    FF,
-                    "-loglevel",
-                    "error",
-                    "-i",
-                    "pipe:0",
-                    "-an",
-                    "-t",
-                    str(duration),
-                    "-vf",
-                    "fps=25",
-                    *encoder,
-                    "-pix_fmt",
-                    "yuv420p",
-                    "-g",
-                    "25",
-                    "-movflags",
-                    "frag_keyframe+empty_moov+default_base_moof",
-                    "-f",
-                    "mp4",
-                    "pipe:1",
-                ],
+                [FF, *live_mp4.replay_options(duration)],
                 stdin=vl.stdout,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL,
                 creationflags=HIDE,
             )
-            timer = threading.Timer(20, vl.kill)
+            vl.stdout.close()
+            timer = threading.Timer(25, vl.kill)
             timer.start()
-            first = ff.stdout.read(4096)
+            packets = live_mp4.packets(ff.stdout)
+            try:
+                initialization = next(packets, b"")
+                first = next(packets, b"")
+            except ValueError:
+                initialization = first = b""
             timer.cancel()
-            require(first, "فیلمی در بازهٔ انتخابی دریافت نشد")
+            require(
+                initialization.startswith(live_mp4.INIT) and first.startswith((live_mp4.SYNC, live_mp4.DELTA)),
+                "رکوردر برای این بازه تصویر ضبط‌شده‌ای برنگرداند.",
+            )
+            codec, start = initialization[1:].split(b"\0", 1)
             timer = threading.Timer(duration + 25, vl.kill)
             timer.start()
             self.send_response(200)
             self.send_header("Content-Type", "video/mp4")
+            self.send_header("X-Video-Codec", codec.decode("ascii"))
             self.end_headers()
-            self.wfile.write(first)
-            while chunk := ff.stdout.read1(32768):
+            self.wfile.write(start)
+            self.wfile.write(first[1:])
+            # Initialization and first fragment validated. Relay the rest verbatim.
+            while chunk := ff.stdout.read1(65536):
                 self.wfile.write(chunk)
         finally:
             if timer:
@@ -1052,6 +1139,9 @@ class Web(BaseHTTPRequestHandler):
             pass
         except psycopg.IntegrityError:
             self.reply({"error": "نام یا شناسه تکراری است"}, 409)
+        except psycopg.OperationalError as error:
+            log.error("Database operation failed (SQLSTATE %s)", error.sqlstate or "unavailable")
+            self.reply({"error": "ارتباط با پایگاه داده برقرار نشد. دوباره تلاش کنید."}, 503)
         except Exception as e:
             if not isinstance(e, (UserError, ValueError, KeyError)):
                 log.error("Request failed (%s)", type(e).__name__)

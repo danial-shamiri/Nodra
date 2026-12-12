@@ -59,20 +59,38 @@ def hikvision_disks(body):
 
 def dahua_disks(body):
     entries = {}
+    details = {}
     for line in body.decode("utf-8", "replace").splitlines():
         key, _, value = line.partition("=")
         match = re.fullmatch(r"(?:table\.)?list\[(\d{1,3})\]\.([A-Za-z]+)", key.strip())
         if match:
             index, field = match.groups()
             entries.setdefault(int(index), {})[field.lower()] = value.strip()
-    if not entries:
+            continue
+        match = re.fullmatch(r"(?:table\.)?list\[(\d{1,3})\]\.Detail\[(\d{1,3})\]\.([A-Za-z]+)", key.strip(), re.I)
+        if match:
+            index, partition, field = match.groups()
+            details.setdefault(int(index), {}).setdefault(int(partition), {})[field.lower()] = value.strip()
+    if not entries and not details:
         return [] if body.strip() in (b"list=[]", b"list=null") else None
     disks = []
-    for index, values in sorted(entries.items()):
-        if not any(key in values for key in ("name", "state", "status", "smartstatus")):
+    for index in sorted(entries.keys() | details.keys()):
+        partitions = list(details.get(index, {}).values())
+        values = entries.get(index, {})
+        if not any(key in entry for entry in [values, *partitions]
+                   for key in ("name", "state", "status", "smartstatus", "iserror", "totalbytes")):
             continue
+        state = values.get("state") or values.get("status")
+        flags = {part.get("iserror", "").lower() for part in partitions}
+        if flags & {"true", "1"}:
+            state = "Error reported"
+        elif not state and flags & {"false", "0"}:
+            state = "No error reported"
+        if not state:
+            state = next((p.get("state") or p.get("status") for p in partitions
+                          if p.get("state") or p.get("status")), None)
         disks.append(disk_reading(
-            index + 1, values.get("state") or values.get("status"),
+            index + 1, state,
             values.get("smartstatus"), values.get("healthpercent"), values.get("temperature"),
         ))
     return disks or None

@@ -6,9 +6,13 @@ const pages = [
   'رویدادها و هشدارها',
   'پرونده‌ها و خروجی‌ها',
   'دستگاه‌ها و کانال‌ها',
-  'مدیریت و دسترسی‌ها',
+  'مدیریت دسترسی‌ها',
   'لاگ‌ها',
   'حساب من',
+  'مدیریت گروه‌ها',
+  'مدیریت کاربران',
+  'تغییر رمز عبور',
+  'مدیریت پشتیبان‌گیری',
 ];
 const routes = [
   'dashboard',
@@ -20,11 +24,15 @@ const routes = [
   'access',
   'logs',
   'account',
+  'groups',
+  'users',
+  'password',
+  'backups',
 ];
 const roles = { superadmin: 'Superadmin', admin: 'Admin', operator: 'Operator', user: 'User' };
 const rolePages = {
-  superadmin: [0, 1, 2, 3, 4, 5, 6, 7],
-  admin: [0, 1, 2, 3, 4, 5, 6],
+  superadmin: [0, 1, 2, 3, 4, 5, 9, 10, 6, 7, 12],
+  admin: [0, 1, 2, 3, 4, 5, 9, 10, 6],
   operator: [0, 1, 2, 4],
   user: [0, 1, 2],
 };
@@ -45,6 +53,8 @@ let state = blank(),
   noticeTimer;
 let wallStreamMode = 'sub',
   pendingCamera;
+let wallPlaying = true;
+const wallViews = new Map();
 const wallPageCapacity = 25,
   wallRotationDelay = 10000;
 let wallPages = [],
@@ -62,12 +72,25 @@ const action = (text, name, primary = false, value = null) =>
   '>' +
   t(text) +
   '</button>';
+const icons = {
+  play: 'M8 5l12 7-12 7z',
+  pause: 'M9 5v14m6-14v14',
+  logout: 'M11 4H5v16h6m-2-8h12m-5-5 5 5-5 5',
+};
+function iconAction(label, actionName, icon) {
+  const text = esc(t(label));
+  return '<button type="button" class="secondary icon-action" data-action="' + actionName +
+    '" aria-label="' + text + '" title="' + text +
+    '"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="' + icons[icon] + '"/></svg></button>';
+}
 
 const buttonActions = new Map(
   Object.entries({
     closeModal: () => modal.close(),
     account: () => toggleAccountCard(),
     logout: () => logout(),
+    changePassword: () => pickPage(11),
+    toggleWall: () => toggleWall(),
     toggleNavigation: () => toggleNavigation(),
     fullWall: () => fullWall(),
     pickCamera: (id) => pickCamera(id),
@@ -77,8 +100,10 @@ const buttonActions = new Map(
     newCase: () => newCase(),
     testDevice: (id, button) => testDevice(id, button),
     checkDiskHealth: (id, button) => checkDiskHealth(id, button),
-    deviceForm: (id) => deviceForm(id ?? undefined),
-    manualDvr: () => deviceForm(undefined, true),
+    addRecorder: () => chooseRecorderType(),
+    addNvr: () => deviceForm(undefined, 'NVR'),
+    addDvr: () => deviceForm(undefined, 'DVR'),
+    deviceForm: (id) => deviceForm(id),
     removeDevice: (id) => removeDevice(id),
     renameChannel: (id) => renameChannel(id),
     viewCamera: (id) => viewCamera(id),
@@ -137,7 +162,7 @@ function openCameraMenu(event, target, items) {
 }
 function cameraActions(id) {
   return [
-    ['پخش زنده تکی', 'viewCamera', id],
+    ['پخش زنده', 'viewCamera', id],
     ...(canOpen(5) ? [['تغییر نام دوربین', 'renameChannel', id]] : []),
   ];
 }
@@ -211,6 +236,7 @@ document.addEventListener('keydown', (event) => {
 let expandedTile;
 function viewCamera(id) {
   if (!state.channels.some((channel) => channel.id === id)) return;
+  wallPlaying = true;
   if (page === 1) {
     showSingleCamera(id);
     livePage();
@@ -255,7 +281,7 @@ async function toggleTileFullscreen(tile) {
 }
 document.addEventListener('dblclick', (event) => {
   const tile = event.target.closest('.wall .tile[data-assigned="true"]');
-  if (!tile || event.target.closest('select')) return;
+  if (!tile || event.target.closest('select,.archive-player')) return;
   event.preventDefault();
   toggleTileFullscreen(tile).catch((error) => toast(error.message));
 });
@@ -423,8 +449,180 @@ function accountPage() {
   contents.innerHTML = panel(
     'حساب کاربری',
     table(['نام کاربری', 'نقش'], [[esc(session.user.name), t(roles[session.user.role])]]),
-    action('خروج', 'logout'),
+    '<div class="account-actions">' + action('تغییر رمز عبور', 'changePassword') +
+      iconAction('خروج', 'logout', 'logout') + '</div>',
   );
+}
+function passwordPage() {
+  const field = (name, label, autocomplete, minimum = '') => row(label,
+    '<input type="password" dir="ltr" name="' + name + '" required maxlength="500" ' + minimum +
+    ' autocomplete="' + autocomplete + '">');
+  contents.innerHTML = panel('تغییر رمز عبور',
+    '<form class="settings-form"><div class="fields">' +
+    field('current_password', 'رمز فعلی', 'current-password') +
+    field('password', 'رمز جدید', 'new-password', 'minlength="12"') +
+    field('confirm_password', 'تکرار رمز جدید', 'new-password', 'minlength="12"') +
+    '</div><p class="feedback" role="status"></p><button class="primary">' + t('ذخیرهٔ رمز جدید') +
+    '</button></form>');
+  const form = contents.querySelector('form');
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+    const feedback = form.querySelector('.feedback');
+    const data = Object.fromEntries(new FormData(form));
+    if (data.password !== data.confirm_password) {
+      feedback.textContent = t('تکرار رمز جدید با رمز جدید یکسان نیست.');
+      form.elements.confirm_password.focus();
+      return;
+    }
+    const submit = form.querySelector('button');
+    submit.disabled = true;
+    try {
+      await api('change-password', data);
+      form.reset();
+      toast('رمز عبور تغییر کرد.');
+      if (page === 11) pickPage(8);
+    } catch (error) {
+      feedback.textContent = t(error.message);
+    } finally {
+      submit.disabled = false;
+    }
+  };
+}
+function chooseBackupFolder(input) {
+  const picker = document.createElement('dialog');
+  picker.className = 'backup-picker';
+  picker.setAttribute('aria-label', t('انتخاب پوشه'));
+  picker.innerHTML = '<div class="btns"><button class="secondary" disabled>↑ ' + t('پوشهٔ بالاتر') +
+    '</button><bdi dir="ltr"></bdi></div><div class="folder-list" aria-live="polite"></div>' +
+    '<div class="btns"><button class="primary" disabled>' + t('انتخاب این پوشه') +
+    '</button><button class="secondary">' + t('انصراف') + '</button></div>';
+  contents.append(picker);
+  const [up, select, cancel] = picker.querySelectorAll('button');
+  const list = picker.querySelector('.folder-list');
+  const address = picker.querySelector('bdi');
+  cancel.onclick = () => picker.close();
+  picker.onclose = () => picker.remove();
+  select.onclick = () => {
+    input.value = address.textContent;
+    picker.close();
+  };
+  async function browse(path) {
+    up.disabled = select.disabled = true;
+    list.textContent = '…';
+    try {
+      const result = await api('backups/folders', { path });
+      address.textContent = result.path || t('درایوهای سرور');
+      up.disabled = result.parent === null;
+      up.onclick = () => browse(result.parent);
+      select.disabled = !result.path;
+      list.textContent = result.folders.length ? '' : t('زیرپوشه‌ای وجود ندارد.');
+      for (const name of result.folders) {
+        const entry = document.createElement('button');
+        entry.className = 'secondary';
+        entry.dir = 'auto';
+        entry.textContent = name;
+        entry.onclick = () => browse(result.path ? result.path.replace(/\\?$/, '\\') + name : name);
+        list.append(entry);
+      }
+      list.scrollTop = 0;
+    } catch (error) {
+      address.textContent = path;
+      list.textContent = t(error.message);
+      up.disabled = !path;
+      up.onclick = () => browse('');
+    }
+  }
+  picker.showModal();
+  void browse(input.value.trim());
+}
+function backupsPage() {
+  contents.innerHTML = panel('پشتیبان‌گیری پایگاه داده',
+    '<form class="settings-form"><div class="fields">' +
+    choice('kind', 'نوع مقصد', [['local', 'پوشهٔ محلی روی سرور'], ['remote', 'پوشهٔ اشتراکی شبکه']]) +
+    '<div class="backup-target"><div><label for="backup-path"></label>' +
+    '<button class="backup-help" type="button" aria-label="' + t('راهنما') + '" aria-describedby="backup-destination-help">?</button>' +
+    '<span id="backup-destination-help" role="tooltip"></span></div><div>' +
+    '<button type="button" class="secondary">' + t('انتخاب پوشه') + '</button>' +
+    '<input id="backup-path" name="path" dir="ltr" maxlength="500"></div></div>' +
+    '</div><p class="feedback" role="status"></p><button class="primary">Backup</button></form>') +
+    panel('پشتیبان‌گیری‌های اخیر', '<div id="backup-history" aria-live="polite"></div>');
+  const form = contents.querySelector('form');
+  const status = contents.querySelector('#backup-history');
+  const button = form.querySelector('button.primary');
+  const hint = form.querySelector('#backup-destination-help');
+  const browse = form.querySelector('.backup-target .secondary');
+  browse.onclick = async () => {
+    const path = form.elements.path;
+    browse.disabled = true;
+    const feedback = form.querySelector('.feedback');
+    feedback.textContent = '';
+    try {
+      const result = await api('backups/folders', { native: true });
+      if (!form.isConnected || form.elements.kind.value !== 'local') return;
+      if (result.native === true) {
+        if (result.path) path.value = result.path;
+      } else {
+        chooseBackupFolder(path);
+      }
+    } catch (error) {
+      feedback.textContent = t(error.message);
+    } finally {
+      browse.disabled = false;
+    }
+  };
+  const paths = { local: '', remote: '' };
+  let kind = 'local';
+  let poll, submitting = false;
+  function updateDestination() {
+    const remote = form.elements.kind.value === 'remote';
+    paths[kind] = form.elements.path.value;
+    kind = form.elements.kind.value;
+    form.elements.path.value = paths[kind];
+    browse.hidden = remote;
+    form.querySelector('label[for="backup-path"]').textContent = t(remote ? 'مسیر پوشه یا لینک SMB' : 'مسیر پوشه');
+    form.elements.path.required = remote;
+    form.elements.path.placeholder = remote ? 'smb://192.168.1.20/backups' : 'D:\\Backups';
+    hint.textContent = t(remote ? 'حساب سرویس باید در پوشهٔ اشتراکی اجازهٔ نوشتن داشته باشد.' :
+      'اگر مسیر خالی باشد، فایل در پوشهٔ پشتیبان برنامه روی سرور ذخیره می‌شود.');
+  }
+  form.elements.kind.addEventListener('change', updateDestination);
+  updateDestination();
+  async function load() {
+    if (!status.isConnected) return;
+    try {
+      const jobs = await api('backups');
+      if (!status.isConnected) return;
+      status.innerHTML = table(['زمان', 'مقصد', 'وضعیت'], jobs.map((job) => [
+        esc(new Date(job.started).toLocaleString(language === 'en' ? 'en' : 'fa-IR')),
+        '<bdi dir="ltr">' + esc(job.path) + '</bdi>',
+        esc(t(({ ready: 'آماده', failed: 'ناموفق', running: 'در حال پشتیبان‌گیری…' })[job.state])) +
+          (job.message ? '<br><small>' + esc(t(job.message)) + '</small>' : ''),
+      ])) || empty('هنوز نسخهٔ پشتیبانی ثبت نشده است.');
+      const busy = jobs.some((job) => job.state === 'running');
+      button.disabled = submitting || busy;
+      if (busy) poll = setTimeout(load, 1500);
+    } catch (error) {
+      status.textContent = t(error.message);
+      button.disabled = submitting;
+    }
+  }
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+    if (submitting) return;
+    clearTimeout(poll);
+    submitting = button.disabled = true;
+    const feedback = form.querySelector('.feedback');
+    feedback.textContent = '';
+    try {
+      await api('backups', Object.fromEntries(new FormData(form)));
+    } catch (error) {
+      feedback.textContent = t(error.message);
+    } finally {
+      submitting = false;
+      await load();
+    }
+  };
+  void load();
 }
 document.addEventListener('keydown', (event) => {
   const tile = event.target.closest('.tile[data-index]');
@@ -456,6 +654,7 @@ function toggleNavigation() {
   } catch {}
 }
 function mapData() {
+  mapEditor.sync(state.mapLayout, canOpen(5));
   cams.splice(0);
   companies.splice(0);
   const devices = new Map(state.devices.map((device) => [device.id, device]));
@@ -470,7 +669,7 @@ function mapData() {
         ((index % 3) - 1) * 0.65,
         0.25 + Math.floor(index / 3) * 0.33 + (index % 2) * 0.28,
       );
-      site = { name: device.name, x, z, channels: [] };
+      site = { deviceId: device.id, name: device.name, x, z, channels: [] };
       recorders.set(device.id, site);
       companies.push(site);
     }
@@ -486,7 +685,7 @@ function mapData() {
       channel.id,
     ]);
   }
-  resetMap();
+  if (active !== null || motion) resetMap();
   const stats = [
     cams.length,
     ...['سالم', 'هشدار', 'قطع'].map((status) => cams.filter((c) => c[2] === status).length),
@@ -506,20 +705,41 @@ function pickPage(i) {
   if (page === i) render();
 }
 const isWallPage = (index) => index === 1 || index === 2;
+function syncAdministrationNav(openActivePage = false) {
+  const visible = canOpen(6);
+  const activeLink = visible && administrationLinks.find((link) => link.hash === '#' + routes[page]);
+  administrationNav.hidden = !visible;
+  administrationToggle.classList.toggle('current', Boolean(activeLink));
+  for (const link of administrationLinks) {
+    if (link === activeLink) link.setAttribute('aria-current', 'page');
+    else link.removeAttribute('aria-current');
+  }
+  if (activeLink && openActivePage) setAdministrationExpanded(true);
+}
 function render() {
   if (!session.user) return;
   const requested = Math.max(0, routes.indexOf(location.hash.slice(1)));
-  const nextPage = requested === 8 || canOpen(requested) ? requested : 0;
+  const nextPage = requested !== 4 && (requested === 8 || requested === 11 || canOpen(requested))
+    ? requested : 0;
   if (requested !== nextPage) history.replaceState(null, '', '#dashboard');
   if (page !== nextPage && (isWallPage(page) || isWallPage(nextPage))) {
     closeExpandedTile();
-    wallPages = [];
-    wallPageIndex = 0;
-    wallStreamMode = 'sub';
-    applyWallLayout({ layout: 4, columns: 2, mediaIds: [], streamModes: [] });
-    if (nextPage === 1 && pendingCamera !== undefined) showSingleCamera(pendingCamera);
+    if (isWallPage(page)) wallViews.set(page, {
+      ...currentWallLayout(), selectedTile, wallPages, wallPageIndex, wallStreamMode,
+    });
+    const saved = wallViews.get(nextPage);
+    applyWallLayout(saved ?? { layout: 4, columns: 2, mediaIds: [], streamModes: [] });
+    selectedTile = saved?.selectedTile ?? 0;
+    wallPages = saved?.wallPages ?? [];
+    wallPageIndex = saved?.wallPageIndex ?? 0;
+    wallStreamMode = saved?.wallStreamMode ?? 'sub';
+    if (nextPage === 1) {
+      wallPlaying = true;
+      if (pendingCamera !== undefined) showSingleCamera(pendingCamera);
+    }
     pendingCamera = undefined;
   }
+  const changedPage = page !== nextPage;
   page = nextPage;
   closeCameraMenu();
   if (page !== 1) clearTimeout(wallRotationTimer);
@@ -529,7 +749,9 @@ function render() {
   document.body.classList.toggle('live-view', isWallPage(page));
   document.body.classList.toggle('nav-collapsed', navigationCollapsed);
   navItems.forEach((el, i) => {
+    if (el === administrationToggle || el.matches('.account-nav')) return;
     el.hidden = !canOpen(i);
+    if (el.matches('[aria-disabled="true"]')) return;
     el.classList.toggle('current', i === page);
     el.onclick = () => pickPage(i);
     el.tabIndex = 0;
@@ -540,6 +762,16 @@ function render() {
       }
     };
   });
+  syncAdministrationNav(changedPage);
+  const accountLink = $('.account-nav');
+  accountLink.classList.toggle('current', page === 8);
+  if (page === 8) accountLink.setAttribute('aria-current', 'page');
+  else accountLink.removeAttribute('aria-current');
+  const backupsLink = $('#backup-nav');
+  backupsLink.hidden = !canOpen(12);
+  backupsLink.classList.toggle('current', page === 12);
+  if (page === 12) backupsLink.setAttribute('aria-current', 'page');
+  else backupsLink.removeAttribute('aria-current');
   const username = esc(session.user.name);
   const toggle =
     '<button type="button" class="secondary sidebar-toggle" data-action="toggleNavigation" aria-controls="main-navigation" aria-expanded="' +
@@ -570,8 +802,9 @@ function render() {
     '</dt><dd>' +
     t(roles[session.user.role]) +
     '</dd></dl>' +
-    action('خروج', 'logout') +
-    '</section></div>';
+    '<div class="account-actions">' + action('تغییر رمز عبور', 'changePassword') +
+    iconAction('خروج', 'logout', 'logout') +
+    '</div></section></div>';
   document.querySelector('header').innerHTML =
     '<div class="btns header-nav">' +
     toggle +
@@ -595,17 +828,22 @@ function render() {
     'پیگیری خطاهای اتصال و هشدارها',
     'نگهداری یادداشت‌ها و کلیپ‌های بررسی حادثه',
     'ثبت رکوردر و کشف کانال‌ها',
-    'مدیریت حساب‌ها، نقش‌ها و سابقهٔ عملیات',
+    '',
     'بررسی رخدادها و خطاهای سرویس',
+    '',
+    '',
     '',
   ];
   workspace.innerHTML =
     '<div class="intro"><h1>' +
     t(pages[page]) +
     '</h1>' +
-    (isWallPage(page) ? '' : '<p class="mut">' + t(subtitles[page]) + '</p>') +
+    (isWallPage(page) || !subtitles[page] ? '' : '<p class="mut">' + t(subtitles[page]) + '</p>') +
     '</div><div id="contents"></div>';
-  [null, livePage, livePage, eventPage, casePage, devicePage, accessPage, logsPage, accountPage][page]();
+  [
+    null, livePage, livePage, eventPage, casePage, devicePage, accessPage, logsPage,
+    accountPage, groupsPage, usersPage, passwordPage, backupsPage,
+  ][page]();
 }
 const presets = [1, 4, 9, 16, 25];
 const validLayout = (n) => Number.isInteger(n) && n >= 1 && n <= wallPageCapacity;
@@ -637,6 +875,7 @@ function playRecorder(id) {
   else toast('دوربینی ثبت نشده است.');
 }
 function showRecorder(recorder, cameras) {
+  wallPlaying = true;
   const views = splitWallPages(cameras);
   recorder.open = true;
   wallPages = views.length > 1 ? views : [];
@@ -648,6 +887,7 @@ function scheduleWallRotation() {
   clearTimeout(wallRotationTimer);
   if (
     page !== 1 ||
+    !wallPlaying ||
     document.hidden ||
     modal.open ||
     wallPages.length < 2 ||
@@ -704,12 +944,13 @@ function renderTile(i) {
     page === 2
       ? '<div class="tile-media"><video data-archive-tile="' +
         channel?.id +
-        '" controls muted playsinline preload="none" hidden></video>' +
+        '" muted playsinline preload="none" hidden></video>' +
         markup('<div class="idle" role="status">آمادهٔ بازپخش؛ بازه را انتخاب کنید.</div></div>')
       : '<div class="tile-media" data-wall-feed="' +
         feed +
         '"><video muted autoplay playsinline hidden></video><img alt="" hidden>' +
-        markup('<div class="idle feed-status" role="status">در حال اتصال…</div></div>');
+        '<div class="idle feed-status" role="status">' +
+        t(wallPlaying ? 'در حال اتصال…' : 'پخش متوقف است.') + '</div></div>';
   return (
     '<article class="tile' +
     (i === selectedTile ? ' selected' : '') +
@@ -726,6 +967,7 @@ function renderTile(i) {
     stream +
     '</div>' +
     (channel ? image : markup('<div class="idle">انتخاب دوربین</div>')) +
+    (channel && page === 2 ? archiveControls(false) : '') +
     '</article>'
   );
 }
@@ -785,13 +1027,20 @@ function pickCamera(id) {
   const wasEmpty = !mediaIds[slot];
   mediaIds[slot] = id;
   if (tile) {
+    const leader = archiveLeader();
+    const position = leader && archivePosition(leader);
+    const playing = leader && archiveSessions.get(leader).playing;
     if (expandedTile === tile || document.fullscreenElement === tile) closeExpandedTile();
     stopArchiveTiles(tile);
     tile.outerHTML = renderTile(slot);
-    if (!workspace.querySelector('video[data-archive-tile][src]')) {
-      workspace.querySelector('#archiveRangeSummary').hidden = true;
+    const player = workspace.querySelector('.wall [data-index="' + slot + '"] video');
+    if (selectedArchiveRange && leader && player) {
+      startArchivePlayer(player, selectedArchiveRange, position, playing);
     }
+    syncArchiveControls();
   } else {
+    const control = workspace.querySelector('[data-action="toggleWall"]');
+    if (control) control.outerHTML = wallPlayControl();
     updateTile(slot);
   }
   if (wasEmpty) {
@@ -929,7 +1178,7 @@ function stopLiveStreams() {
   wallRequests.clear();
 }
 function resumeLiveStreams() {
-  if (page !== 1 || document.hidden) return;
+  if (page !== 1 || !wallPlaying || document.hidden) return;
   const views = wallPages.length ? wallPages : [currentWallLayout()];
   // Prioritize the visible page and leave a browser connection for API calls.
   const indices = [];
@@ -1099,6 +1348,23 @@ function resumeWall() {
   resumeLiveStreams();
   scheduleWallRotation();
 }
+function wallPlayControl() {
+  const playing = wallPlaying && mediaIds.some(Boolean);
+  return iconAction(playing ? 'توقف پخش' : 'شروع پخش', 'toggleWall', playing ? 'pause' : 'play');
+}
+function toggleWall() {
+  if (page !== 1) return;
+  if (!mediaIds.some(Boolean)) return toast('ابتدا یک دوربین انتخاب کنید.');
+  wallPlaying = !wallPlaying;
+  const control = workspace.querySelector('[data-action="toggleWall"]');
+  control.outerHTML = wallPlayControl();
+  workspace.querySelector('[data-action="toggleWall"]').focus({ preventScroll: true });
+  if (wallPlaying) resumeWall();
+  else suspendWall();
+  for (const status of workspace.querySelectorAll('[data-wall-feed] .feed-status')) {
+    if (!status.hidden || !wallPlaying) status.textContent = t(wallPlaying ? 'در حال اتصال…' : 'پخش متوقف است.');
+  }
+}
 document.addEventListener('visibilitychange', () => (document.hidden ? suspendWall() : resumeWall()));
 document.addEventListener('fullscreenchange', scheduleWallRotation);
 window.addEventListener('pagehide', suspendWall);
@@ -1124,8 +1390,10 @@ function livePage() {
   stopArchiveTiles();
   const streamSelection = wallStreamSelection();
   const tools =
+    '<div class="btns wall-controls">' +
+    (page === 1 ? wallPlayControl() : '<div class="archive-stream-controls">' + action('انتخاب بازه', 'editArchiveRange')) +
     markup(
-      '<div class="btns wall-controls"><select aria-label="جریان همهٔ دوربین‌ها" data-change="wall-stream"' +
+      '<select aria-label="جریان همهٔ دوربین‌ها" data-change="wall-stream"' +
       (page === 2 ? ' disabled>' : '>'),
     ) +
     '<option value="" disabled' +
@@ -1136,7 +1404,7 @@ function livePage() {
     option('main', 'Mainstream', streamSelection) +
     option('sub', 'Substream', streamSelection) +
     '</select>' +
-    (page === 2 ? action('انتخاب بازه', 'editArchiveRange') : '') +
+    (page === 2 ? '</div>' : '') +
     markup('<select aria-label="تعداد تصاویر" data-change="layout">') +
     '<option value="" selected disabled>' +
     wallLayoutLabel() +
@@ -1180,13 +1448,15 @@ function livePage() {
     tools +
     '</div>' +
     (page === 2 ? '<p class="mut wall-range-summary" id="archiveRangeSummary" role="status" hidden></p>' : '') +
+    (page === 2 ? '<div class="archive-stage">' : '') +
     '<div class="wall-viewport"><div class="wall" style="--columns:' +
     columns +
     ';--rows:' +
     Math.ceil(layout / columns) +
     '">' +
     wallTiles() +
-    '</div></div></section>' +
+    '</div></div>' +
+    (page === 2 ? archiveControls(true) + '</div>' : '') + '</section>' +
     markup('<aside class="pane camera-list" aria-label="رکوردرها"><h2>رکوردرها</h2>') +
     (list || empty('هنوز کانالی ثبت نشده است.')) +
     '</aside></div>';
@@ -1198,7 +1468,7 @@ async function fullWall() {
     toast('ابتدا یک دوربین انتخاب کنید.');
     return;
   }
-  await wall.requestFullscreen();
+  await (wall.closest('.archive-stage') || wall).requestFullscreen();
 }
 function changeLayout(cols, rows) {
   if (!validLayout(cols) || !validLayout(rows) || !validLayout(cols * rows)) return false;
@@ -1262,25 +1532,12 @@ function persianParts(date) {
   return [Number(parts.year), Number(parts.month), Number(parts.day)];
 }
 const pad = (n) => String(n).padStart(2, '0');
-function rangeField(name, label, ms) {
-  const d = new Date(ms),
-    localDay = Date.UTC(d.getFullYear(), d.getMonth(), d.getDate());
-  const [y, m, day] = persianParts(localDay);
-  return (
-    '<fieldset class="rangefield"><legend>' +
-    t(label) +
-    '</legend>' +
-    input(name + 'Date', 'تاریخ شمسی', f(y + '/' + pad(m) + '/' + pad(day))) +
-    row(
-      'ساعت محلی',
-      '<input dir="ltr" type="time" step="1" required name="' +
-        name +
-        'Time" value="' +
-        [d.getHours(), d.getMinutes(), d.getSeconds()].map(pad).join(':') +
-        '">',
-    ) +
-    '</fieldset>'
-  );
+function archiveDay(date) {
+  const [year, month, day] = persianParts(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
+  return year + '/' + pad(month) + '/' + pad(day);
+}
+function archiveTime(date) {
+  return [date.getHours(), date.getMinutes(), date.getSeconds()].map(pad).join(':');
 }
 function parsePersian(date, time) {
   const normalized = date
@@ -1322,16 +1579,274 @@ function parsePersian(date, time) {
   }
   throw Error('تاریخ شمسی یا ساعت محلی نامعتبر است.');
 }
+function archiveCalendar(name, value = '') {
+  return '<div class="archive-date-field"><label for="' + name + '">' + t('تاریخ شمسی') +
+    '</label><div class="archive-date-trigger"><input id="' + name + '" name="' + name +
+    '" type="text" dir="ltr" placeholder="' + f(archiveDay(new Date())) + '" value="' + value +
+    '" required' + (name === 'endDate' ? ' readonly' : '') + '>' +
+    '<button type="button" class="secondary" aria-label="' + t('باز کردن تقویم') +
+    '" aria-expanded="false" aria-controls="' + name + 'Calendar">' +
+    '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v15H4zM8 3v6m8-6v6M4 11h16"/></svg>' +
+    '</button></div><div class="archive-calendar" id="' + name + 'Calendar" hidden></div></div>';
+}
+function bindArchiveCalendar(input, limits = () => ['', '']) {
+  const trigger = input.nextElementSibling;
+  const panel = input.closest('.archive-date-field').querySelector('.archive-calendar');
+  const form = input.form;
+  const fa = language !== 'en';
+  const monthLabel = new Intl.DateTimeFormat(fa ? 'fa-IR-u-ca-persian' : 'en-u-ca-persian', {
+    month: 'long', year: 'numeric', timeZone: 'UTC',
+  });
+  const weekdays = fa ? ['ش', 'ی', 'د', 'س', 'چ', 'پ', 'ج'] : ['Sat', 'Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
+  let year, month;
+  function close() {
+    panel.hidden = true;
+    trigger.setAttribute('aria-expanded', 'false');
+  }
+  function renderCalendar(focus) {
+    const monthKey = year + '/' + pad(month);
+    const local = new Date(parsePersian(monthKey + '/01', '12:00') * 1000);
+    const first = Date.UTC(local.getFullYear(), local.getMonth(), local.getDate());
+    const [min, max] = limits();
+    let selected = '';
+    try {
+      selected = archiveDay(new Date(parsePersian(input.value, '12:00') * 1000));
+    } catch {}
+    const today = archiveDay(new Date());
+    const prevKey = (month === 1 ? year - 1 : year) + '/' + pad(month === 1 ? 12 : month - 1);
+    const nextKey = (month === 12 ? year + 1 : year) + '/' + pad(month === 12 ? 1 : month + 1);
+    const previous = year === 1200 && month === 1 || min && prevKey < min.slice(0, 7);
+    const next = year === 1600 && month === 12 || max && nextKey > max.slice(0, 7);
+    const offset = (local.getDay() + 1) % 7;
+    let days = weekdays.map((day) => '<span class="archive-weekday">' + day + '</span>').join('');
+    days += '<span aria-hidden="true"></span>'.repeat(offset);
+    for (let day = 1; day <= 31; day++) {
+      if (persianParts(first + (day - 1) * 86400000)[1] !== month) break;
+      const key = monthKey + '/' + pad(day);
+      days += '<button type="button" data-day="' + key + '" aria-pressed="' + (key === selected) + '"' +
+        (key === today ? ' aria-current="date"' : '') +
+        (min && key < min || max && key > max ? ' disabled' : '') + '>' + f(day) + '</button>';
+    }
+    panel.innerHTML = '<div class="archive-calendar-head"><strong aria-live="polite">' +
+      monthLabel.format(first) + '</strong><div class="archive-month-buttons">' +
+      '<button type="button" data-month="-1" aria-label="' + t('ماه قبل') + '"' +
+      (previous ? ' disabled' : '') + '>' + (fa ? '›' : '‹') + '</button>' +
+      '<button type="button" data-month="1" aria-label="' + t('ماه بعد') + '"' +
+      (next ? ' disabled' : '') + '>' + (fa ? '‹' : '›') + '</button></div></div>' +
+      '<div class="archive-calendar-grid">' + days + '</div>';
+    if (focus) (panel.querySelector(focus + ':not(:disabled)') ||
+      panel.querySelector('[data-day]:not(:disabled)'))?.focus();
+  }
+  function open() {
+    form.querySelectorAll('.archive-date-trigger button[aria-expanded="true"]').forEach((button) => button.click());
+    let initial;
+    try {
+      initial = archiveDay(new Date(parsePersian(input.value, '12:00') * 1000));
+    } catch {
+      initial = limits()[0] || archiveDay(new Date());
+    }
+    [year, month] = initial.split('/').map(Number);
+    panel.hidden = false;
+    trigger.setAttribute('aria-expanded', 'true');
+    renderCalendar('[aria-pressed="true"]');
+  }
+  trigger.onclick = () => panel.hidden ? open() : close();
+  if (input.readOnly) input.onclick = () => { if (panel.hidden) open(); };
+  panel.onclick = (event) => {
+    const day = event.target.closest('[data-day]');
+    if (day) {
+      input.value = f(day.dataset.day);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      close();
+      trigger.focus();
+      return;
+    }
+    const direction = event.target.closest('[data-month]')?.dataset.month;
+    if (!direction) return;
+    month += Number(direction);
+    if (month < 1) { month = 12; year--; }
+    if (month > 12) { month = 1; year++; }
+    renderCalendar('[data-month="' + direction + '"]');
+  };
+  panel.onkeydown = (event) => {
+    if (event.key !== 'Escape') return;
+    event.preventDefault();
+    event.stopPropagation();
+    close();
+    trigger.focus();
+  };
+  return close;
+}
 const maxReplaySeconds = 2 * 24 * 60 * 60;
 let selectedArchiveRange = null;
-function stopArchiveTiles(container = workspace) {
-  for (const video of container.querySelectorAll('video[data-archive-tile][src]')) {
-    video.onerror = null;
-    video.pause();
-    video.removeAttribute('src');
-    video.load();
+const archiveStreams = new Map();
+const archiveSessions = new Map();
+let archiveMaster = null;
+let archiveControlsFrame = 0;
+
+function archiveControls(group) {
+  const button = (command, label, content) =>
+    '<button type="button" data-replay-command="' + command + '" title="' + esc(t(label)) +
+    '" aria-label="' + esc(t(label)) + '" disabled>' + content + '</button>';
+  return '<div class="archive-player' + (group ? ' archive-player-all' : '') +
+    '" role="group" aria-label="' + esc(t(group ? 'کنترل همهٔ دوربین‌ها' : 'کنترل بازپخش دوربین')) + '">' +
+    (group ? '<strong>' + t('کنترل همهٔ دوربین‌ها') + '</strong>' : '') +
+    '<div class="archive-player-buttons">' +
+    button('back', '۱۰ ثانیه عقب', '−' + f(10)) +
+    button('toggle', 'پخش بازپخش', '▶') +
+    button('forward', '۳۰ ثانیه جلو', '+' + f(30)) +
+    '</div><input type="range" min="0" max="0" step="1" value="0" aria-label="' +
+    esc(t('زمان بازپخش')) + '" disabled><output dir="ltr">--:--:--</output></div>';
+}
+function archivePosition(player) {
+  const playback = archiveSessions.get(player);
+  if (playback.seek !== null) return playback.seek;
+  return Math.min(playback.end, playback.origin + (player.currentTime || 0));
+}
+function archiveLeader() {
+  const players = [...archiveSessions.keys()];
+  const ready = (player) => !archiveSessions.get(player).failed && player.readyState >= 2;
+  if (archiveSessions.has(archiveMaster) && ready(archiveMaster)) return archiveMaster;
+  return players.find((player) => ready(player) && !player.paused && !player.ended) ||
+    players.find(ready) || (archiveSessions.has(archiveMaster) ? archiveMaster : players[0]);
+}
+function archiveClock(position) {
+  return f(archiveTime(new Date(position * 1000)));
+}
+function syncArchiveControls() {
+  const leader = archiveLeader();
+  for (const controls of workspace.querySelectorAll('.archive-player')) {
+    const group = controls.classList.contains('archive-player-all');
+    const player = group ? leader : controls.closest('.tile')?.querySelector('video');
+    const playback = archiveSessions.get(player);
+    const playing = group
+      ? [...archiveSessions.values()].some((session) => session.playing)
+      : !!playback?.playing;
+    const slider = controls.querySelector('input');
+    const toggle = controls.querySelector('[data-replay-command="toggle"]');
+    const label = t(playing ? 'مکث بازپخش' : 'پخش بازپخش');
+    toggle.textContent = playing ? '❚❚' : '▶';
+    toggle.setAttribute('aria-label', label);
+    toggle.title = label;
+    for (const control of controls.querySelectorAll('button,input')) control.disabled = !playback;
+    if (!playback) {
+      controls.querySelector('output').textContent = '--:--:--';
+      continue;
+    }
+    const duration = playback.end - playback.start;
+    slider.max = duration;
+    const value = slider.dataset.preview ?? Math.floor(archivePosition(player) - playback.start);
+    slider.value = value;
+    const clock = archiveClock(playback.start + Number(slider.value));
+    slider.setAttribute('aria-valuetext', clock);
+    controls.querySelector('output').textContent = clock;
   }
 }
+function queueArchiveControls() {
+  if (archiveControlsFrame) return;
+  archiveControlsFrame = requestAnimationFrame(() => {
+    archiveControlsFrame = 0;
+    syncArchiveControls();
+  });
+}
+function stopArchiveStream(video) {
+  const stream = archiveStreams.get(video);
+  if (stream) {
+    stream.abort();
+    if (stream.objectURL) URL.revokeObjectURL(stream.objectURL);
+    archiveStreams.delete(video);
+  }
+  video.onerror = video.onplaying = video.onloadeddata = null;
+  if (!video.hasAttribute('src')) return;
+  video.pause();
+  video.removeAttribute('src');
+  video.load();
+}
+function stopArchiveTiles(container = workspace) {
+  for (const video of container.querySelectorAll('video[data-archive-tile]')) {
+    const session = archiveSessions.get(video);
+    if (session) {
+      session.events.abort();
+      archiveSessions.delete(video);
+    }
+    if (archiveMaster === video) archiveMaster = null;
+    stopArchiveStream(video);
+  }
+}
+function setArchivePlaying(player, playing) {
+  const playback = archiveSessions.get(player);
+  playback.playing = playing;
+  if (!playing) player.pause();
+  else if (playback.failed || player.ended) {
+    seekArchive(player, player.ended ? playback.start : archivePosition(player));
+  } else if (player.readyState >= 2) player.play().catch(() => {});
+}
+function seekArchive(player, time) {
+  const playback = archiveSessions.get(player);
+  const target = Math.max(playback.start, Math.min(playback.end - 1, Math.floor(time)));
+  const local = target - playback.origin;
+  if (!playback.failed && Array.from({ length: player.buffered.length }, (_, index) => index)
+    .some((index) => player.buffered.start(index) <= local && local < player.buffered.end(index))) {
+    playback.seek = null;
+    player.currentTime = local;
+    if (playback.playing) player.play().catch(() => {});
+    return;
+  }
+  if (target === playback.seek && !playback.failed) return;
+  stopArchiveStream(player);
+  Object.assign(playback, { origin: target, seek: target, failed: false });
+  streamArchive(player, '/api/replay?' + new URLSearchParams({
+    id: player.dataset.archiveTile, start: target, end: playback.end,
+  }), playback);
+}
+function startArchivePlayer(player, range, time, playing) {
+  const playback = { ...range, playing, origin: range.start, seek: null, events: new AbortController() };
+  archiveSessions.set(player, playback);
+  const options = { signal: playback.events.signal };
+  for (const event of ['timeupdate', 'playing', 'loadeddata', 'seeked']) {
+    player.addEventListener(event, queueArchiveControls, options);
+  }
+  player.addEventListener('ended', () => {
+    playback.playing = false;
+    queueArchiveControls();
+  }, options);
+  seekArchive(player, time);
+}
+function controlArchive(control, command) {
+  const group = control.classList.contains('archive-player-all');
+  const player = group ? archiveLeader() : control.closest('.tile')?.querySelector('video');
+  const playback = archiveSessions.get(player);
+  if (!playback) return;
+  const targets = group ? [...archiveSessions.keys()] : [player];
+  const position = archivePosition(player);
+  if (group) archiveMaster = player;
+  if (command === 'toggle') {
+    const playing = !targets.some((target) => archiveSessions.get(target).playing);
+    for (const target of targets) {
+      if (group && playing && Math.abs(archivePosition(target) - position) >= 1) seekArchive(target, position);
+      setArchivePlaying(target, playing);
+    }
+  } else {
+    const time = command === 'seek' ? playback.start + Number(control.querySelector('input').value)
+      : position + (command === 'forward' ? 30 : -10);
+    for (const target of targets) seekArchive(target, time);
+  }
+  syncArchiveControls();
+}
+workspace.addEventListener('click', (event) => {
+  const button = event.target.closest('[data-replay-command]');
+  if (button) controlArchive(button.closest('.archive-player'), button.dataset.replayCommand);
+});
+workspace.addEventListener('input', (event) => {
+  if (!event.target.matches('.archive-player input')) return;
+  event.target.dataset.preview = event.target.value;
+  syncArchiveControls();
+});
+workspace.addEventListener('change', (event) => {
+  if (!event.target.matches('.archive-player input')) return;
+  delete event.target.dataset.preview;
+  controlArchive(event.target.closest('.archive-player'), 'seek');
+});
 function editArchiveRange() {
   const wall = workspace.querySelector('.wall');
   const channels = [...new Set(mediaIds)].flatMap((id) => {
@@ -1343,37 +1858,97 @@ function editArchiveRange() {
     toast('ابتدا یک دوربین انتخاب کنید.');
     return;
   }
-  const now = Date.now();
+  const previous = selectedArchiveRange && new Date(selectedArchiveRange.start * 1000);
+  const previousEnd = selectedArchiveRange && new Date(selectedArchiveRange.end * 1000);
   const exportFields = canOpen(4)
-    ? '<details><summary>' +
-      t('خروجی MP4 از بازه') +
-      '</summary><div class="fields">' +
+    ? '<div class="archive-export"><button type="button" class="secondary" id="archiveExportToggle" aria-controls="archiveExportFields" aria-expanded="false">' +
+      t('خروجی MP4 از بازه') + '</button>' +
+      '<fieldset class="archive-export-fields" id="archiveExportFields" hidden disabled><div class="fields">' +
       choice('channel', 'دوربین', channels, mediaIds[selectedTile] ?? channels[0][0]) +
       input('name', 'نام کلیپ', 'بازبینی دوربین', 'text', false) +
       choice('case_id', 'پرونده', [[0, 'بدون پرونده'], ...state.cases.map((item) => [item.id, item.name])]) +
       '</div>' +
-      markup('<button class="secondary" value="export">خروجی MP4 از بازه</button></details>')
+      markup('<button class="secondary" value="export">ساخت فایل MP4</button></fieldset></div>')
     : '';
   popup(
     'انتخاب بازهٔ بازپخش',
-    '<form><div class="archive-dates">' +
-      rangeField(
-        'start',
-        'شروع بازه',
-        selectedArchiveRange ? selectedArchiveRange.start * 1000 : now - 60000,
-      ) +
-      rangeField(
-        'end',
-        'پایان بازه',
-        selectedArchiveRange ? selectedArchiveRange.end * 1000 : now - 30000,
-      ) +
-      markup(
-        '</div><p class="mut">حداکثر بازهٔ بازپخش: ۲ روز</p><p class="feedback" role="alert"></p><button class="primary" value="play">پخش بازه برای همهٔ تایل‌ها</button>',
-      ) +
+    markup('<form><div class="archive-dates"><fieldset class="rangefield"><legend>شروع بازه</legend>') +
+      archiveCalendar('startDate', previous ? f(archiveDay(previous)) : '') +
+      row('ساعت محلی', '<input dir="ltr" type="time" step="1" required name="startTime" value="' +
+        (previous ? archiveTime(previous) : '') + '">') +
+      markup('</fieldset><fieldset class="rangefield" id="archiveEnd" disabled><legend>پایان بازه</legend>') +
+      archiveCalendar('endDate') +
+      row('ساعت محلی', '<input dir="ltr" type="time" step="1" required name="endTime">') +
+      markup('</fieldset></div><p class="mut">حداکثر بازهٔ بازپخش: ۲ روز</p><p class="feedback" role="alert"></p>' +
+        '<button class="primary" value="play" disabled>شروع بازپخش</button>') +
       exportFields +
       '</form>',
   );
-  modal.querySelector('form').onsubmit = async (event) => {
+  const dialogForm = modal.querySelector('form');
+  const { startDate, startTime, endDate, endTime } = dialogForm.elements;
+  const endFields = dialogForm.querySelector('#archiveEnd');
+  const feedback = dialogForm.querySelector('.feedback');
+  const play = dialogForm.querySelector('[value="play"]');
+  const exportToggle = dialogForm.querySelector('#archiveExportToggle');
+  let firstAllowed, lastAllowed, actionsBusy = false;
+  bindArchiveCalendar(startDate);
+  const closeEndCalendar = bindArchiveCalendar(endDate, () =>
+    [firstAllowed ? archiveDay(firstAllowed) : '', lastAllowed ? archiveDay(lastAllowed) : '']);
+  const endKey = () => endDate.value.replace(/[۰-۹]/g, (digit) => '۰۱۲۳۴۵۶۷۸۹'.indexOf(digit));
+  function syncRange() {
+    const first = firstAllowed && archiveDay(firstAllowed);
+    const last = lastAllowed && archiveDay(lastAllowed);
+    endTime.min = endKey() === first ? archiveTime(firstAllowed) : '';
+    endTime.max = endKey() === last ? archiveTime(lastAllowed) : '';
+    const invalid = endTime.validity.rangeUnderflow || endTime.validity.rangeOverflow;
+    feedback.textContent = invalid ? t('پایان بازه باید بعد از شروع بازه و حداکثر دو روز بعد باشد.') : '';
+    const ready = !endFields.disabled && endDate.value && endTime.value && endTime.validity.valid;
+    play.disabled = actionsBusy || !ready;
+    if (exportToggle) {
+      exportToggle.disabled = actionsBusy || !ready;
+      dialogForm.querySelector('[value="export"]').disabled = actionsBusy || !ready;
+    }
+  }
+  function syncStart() {
+    let start;
+    try {
+      if (startDate.value && startTime.value) start = parsePersian(startDate.value, startTime.value);
+    } catch (error) {
+      startDate.setCustomValidity(t(error.message));
+    }
+    if (start !== undefined) startDate.setCustomValidity('');
+    endFields.disabled = start === undefined;
+    closeEndCalendar();
+    if (endFields.disabled) {
+      endDate.value = '';
+      endTime.value = '';
+      firstAllowed = lastAllowed = null;
+      syncRange();
+      return;
+    }
+    firstAllowed = new Date((start + 1) * 1000);
+    lastAllowed = new Date((start + maxReplaySeconds) * 1000);
+    const selected = endKey();
+    if (selected < archiveDay(firstAllowed) || selected > archiveDay(lastAllowed))
+      endDate.value = f(archiveDay(firstAllowed));
+    syncRange();
+  }
+  startDate.addEventListener('input', () => { startDate.setCustomValidity(''); syncStart(); });
+  startTime.addEventListener('input', syncStart);
+  endDate.addEventListener('input', syncRange);
+  endTime.addEventListener('input', syncRange);
+  if (exportToggle) exportToggle.onclick = () => {
+    const fields = dialogForm.querySelector('#archiveExportFields');
+    fields.hidden = fields.disabled = !fields.hidden;
+    exportToggle.setAttribute('aria-expanded', String(!fields.hidden));
+  };
+  syncStart();
+  if (previousEnd) {
+    endDate.value = f(archiveDay(previousEnd));
+    endTime.value = archiveTime(previousEnd);
+    syncRange();
+  }
+  dialogForm.onsubmit = async (event) => {
     event.preventDefault();
     const form = event.currentTarget;
     const data = Object.fromEntries(new FormData(form));
@@ -1385,11 +1960,13 @@ function editArchiveRange() {
       if (exporting) {
         if (duration < 1 || duration > 1800) throw Error('بازه باید بین یک ثانیه و ۳۰ دقیقه باشد.');
         const button = event.submitter;
-        button.disabled = true;
+        actionsBusy = button.disabled = true;
+        syncRange();
         try {
           await api('export', { start, end, channel: data.channel, name: data.name, case_id: data.case_id });
         } finally {
-          button.disabled = false;
+          actionsBusy = button.disabled = false;
+          syncRange();
         }
         if (form.isConnected && modal.open) modal.close();
         toast('درخواست ثبت شد. کلیپ در فهرست خروجی‌ها ظاهر می‌شود.');
@@ -1419,16 +1996,121 @@ function playArchiveWall(wall, start, end) {
   summary.textContent = time.format(start * 1000) + ' ' + t('تا') + ' ' + time.format(end * 1000);
   summary.hidden = false;
   for (const player of wall.querySelectorAll('video[data-archive-tile]')) {
-    const status = player.nextElementSibling;
-    status.hidden = true;
+    startArchivePlayer(player, { start, end }, start, true);
+  }
+  syncArchiveControls();
+}
+function archiveEvent(element, name, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) {
+      reject(signal.reason);
+      return;
+    }
+    function finish(error) {
+      element.removeEventListener(name, onEvent);
+      element.removeEventListener('error', onError);
+      signal.removeEventListener('abort', onAbort);
+      if (error) reject(error);
+      else resolve();
+    }
+    const onEvent = () => finish();
+    const onError = () => finish(Error('بازپخش این دوربین در دسترس نیست.'));
+    const onAbort = () => finish(signal.reason);
+    element.addEventListener(name, onEvent, { once: true });
+    element.addEventListener('error', onError, { once: true });
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+}
+async function streamArchive(player, url, playback) {
+  const status = player.nextElementSibling;
+  const stream = new AbortController();
+  const { signal } = stream;
+  archiveStreams.set(player, stream);
+  status.textContent = t('در حال دریافت بازپخش…');
+  status.hidden = false;
+  player.hidden = true;
+  player.onplaying = () => { status.hidden = true; };
+  player.onloadeddata = () => {
+    if (signal.aborted) return;
+    playback.seek = null;
     player.hidden = false;
-    player.onerror = () => {
-      player.hidden = true;
-      status.textContent = t('بازپخش این دوربین در دسترس نیست.');
-      status.hidden = false;
-    };
-    player.src = '/api/replay?' + new URLSearchParams({ id: player.dataset.archiveTile, start, end });
-    player.play().catch(() => {});
+    status.hidden = true;
+    syncArchiveControls();
+  };
+  const resume = () => { if (playback.playing && !signal.aborted) player.play().catch(() => {}); };
+  const fail = (message) => {
+    if (signal.aborted) return;
+    stopArchiveStream(player);
+    playback.failed = true;
+    playback.playing = false;
+    playback.seek = playback.origin;
+    player.hidden = true;
+    status.textContent = t(message);
+    status.hidden = false;
+    syncArchiveControls();
+  };
+  player.onerror = () => fail('بازپخش این دوربین در دسترس نیست.');
+  const native = () => {
+    player.src = url;
+    resume();
+  };
+  if (!wallMp4) {
+    native();
+    return;
+  }
+  let reader;
+  try {
+    const response = await fetch(url, { signal });
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}));
+      throw Error(error.error || 'بازپخش این دوربین در دسترس نیست.');
+    }
+    const codec = response.headers.get('X-Video-Codec');
+    const type = 'video/mp4; codecs="' + codec + '"';
+    if (!codec || !response.body) throw Error('بازپخش این دوربین در دسترس نیست.');
+    if (!MediaSource.isTypeSupported(type)) {
+      if (!player.canPlayType(type)) {
+        throw Error('مرورگر از کدک ضبط دوربین پشتیبانی نمی‌کند.');
+      }
+      void response.body.cancel().catch(() => {});
+      if (!signal.aborted) native();
+      return;
+    }
+    const source = new MediaSource();
+    stream.objectURL = URL.createObjectURL(source);
+    const opened = archiveEvent(source, 'sourceopen', signal);
+    player.src = stream.objectURL;
+    await opened;
+    const buffer = source.addSourceBuffer(type);
+    reader = response.body.getReader();
+    const bufferedEnd = () => buffer.buffered.length ? buffer.buffered.end(buffer.buffered.length - 1) : 0;
+    let started = false;
+    for (;;) {
+      while (bufferedEnd() - player.currentTime > 30)
+        await archiveEvent(player, 'timeupdate', signal);
+      if (buffer.buffered.length && buffer.buffered.start(0) < player.currentTime - 100) {
+        buffer.remove(0, player.currentTime - 75);
+        await archiveEvent(buffer, 'updateend', signal);
+      }
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer.appendBuffer(value);
+      await archiveEvent(buffer, 'updateend', signal);
+      // Absorb short network bursts before starting several decoders together.
+      if (!started && buffer.buffered.length && bufferedEnd() - buffer.buffered.start(0) >= 0.8) {
+        started = true;
+        resume();
+      }
+    }
+    if (source.readyState === 'open') source.endOfStream();
+    if (!started && buffer.buffered.length) resume();
+  } catch (error) {
+    fail(error.message);
+  } finally {
+    if (reader) {
+      void reader.cancel().catch(() => {});
+      reader.releaseLock();
+    }
   }
 }
 function playClip(n) {
@@ -1498,6 +2180,7 @@ function newCase() {
       (d) => api('case', d),
     );
 }
+const openRecorderGroups = new Set();
 function devicePage() {
   contents.innerHTML =
     panel(
@@ -1520,17 +2203,15 @@ function devicePage() {
           ]),
         ) || empty('اولین رکوردر را با IP و اطلاعات ورود اضافه کنید.')) +
         '</div>',
-      '<div class="btns">' +
-        action('＋ افزودن رکوردر', 'deviceForm', true) +
-        ' ' +
-        action('افزودن DVR دستی', 'manualDvr') +
-        '</div>',
+      action('＋ افزودن رکوردر', 'addRecorder', true),
     ) +
     panel(
       'پایش کانال‌ها',
-      table(
-        ['کانال', 'رکوردر', 'Ping', 'تصویر', 'وضعیت'],
-        state.channels.map((c) => [
+      state.devices.map((device) => {
+        const channels = state.channels.filter((channel) => channel.device === device.id);
+        const body = table(
+          ['کانال', 'Ping', 'تصویر', 'وضعیت'],
+          channels.map((c) => [
           '<button type="button" class="secondary channel-name" data-camera-id="' +
             c.id +
             '" title="' +
@@ -1538,14 +2219,27 @@ function devicePage() {
             '">' +
             esc(c.name) +
             '</button>',
-          esc(state.devices.find((d) => d.id === c.device)?.name),
-          t(pingLabel(c.ping_status)),
-          t(videoLabel(c.video_status)),
-          t(cameraStatus(c)),
+          c.ping_status === 'سالم' ? 'Reachable' : c.ping_status === 'قطع' ? 'No response' : 'Unknown',
+          c.video_status === 'available' ? 'Video available' :
+            c.video_status === 'unavailable' ? 'No video' : 'Awaiting sample',
+          ({ سالم: 'Healthy', هشدار: 'Warning', قطع: 'Offline' })[cameraStatus(c)] || 'Unknown',
         ]),
-      ) || empty('هنوز کانالی ثبت نشده است.'),
+        ) || empty('هنوز کانالی ثبت نشده است.');
+        return '<details class="monitor-recorder" data-recorder="' + device.id + '"' +
+          (openRecorderGroups.has(device.id) ? ' open' : '') + '><summary>' +
+          esc(device.name) + '<span>' + esc(mapCount(channels.length, 'دوربین')) +
+          '</span></summary>' + body + '</details>';
+      }).join('') || empty('هنوز کانالی ثبت نشده است.'),
       action('به‌روزرسانی', 'refresh'),
     );
+  for (const group of contents.querySelectorAll('.monitor-recorder')) {
+    group.addEventListener('toggle', () => {
+      if (!group.isConnected) return;
+      const id = Number(group.dataset.recorder);
+      if (group.open) openRecorderGroups.add(id);
+      else openRecorderGroups.delete(id);
+    });
+  }
 }
 function removeDevice(id) {
   if (!permitted(5)) return;
@@ -1571,8 +2265,17 @@ const dahuaDvrPaths = {
   sub: '/cam/realmonitor?channel={n}&subtype=1',
   archive: '/cam/playback?channel={n}&starttime={start_local}&endtime={end_local}',
 };
-function deviceForm(id, manualDvr = false) {
+function chooseRecorderType() {
   if (!permitted(5)) return;
+  popup(
+    'نوع رکوردر را انتخاب کنید',
+    '<div class="btns">' + action('NVR', 'addNvr') + action('DVR', 'addDvr') + '</div>',
+  );
+  modal.querySelector('[data-action="addNvr"]').focus();
+}
+function deviceForm(id, recorderType) {
+  if (!permitted(5)) return;
+  const manualDvr = recorderType === 'DVR';
   const d = state.devices.find((r) => r.id === id) || {};
   const mode = manualDvr ? 'RTSP' : d.kind;
   const dahua = manualDvr || d.path === dahuaDvrPaths.main;
@@ -1648,7 +2351,7 @@ function deviceForm(id, manualDvr = false) {
       '<small class="device-archive-help">در مسیر آرشیو از {start} و {end} برای زمان UTC یا {start_local} و {end_local} برای زمان محلی استفاده کن.</small></div></details>',
     );
   form(
-    id ? 'ویرایش دستگاه' : manualDvr ? 'افزودن DVR دستی' : 'افزودن دستگاه',
+    id ? 'ویرایش دستگاه' : manualDvr ? 'افزودن DVR' : 'افزودن NVR',
     basic + manual + advanced,
     'ذخیرهٔ دستگاه',
     async (data) => {
@@ -1739,25 +2442,30 @@ async function checkDiskHealth(id, button) {
     button.textContent = t('سلامت هارد');
   }
 }
-function accessPage() {
+function groupsPage() {
+  contents.innerHTML = panel('گروه‌ها', empty('تعریف گروه هنوز فعال نیست.'));
+}
+function usersPage() {
   const allowed = managedRoles();
+  contents.innerHTML = panel(
+    'کاربران و نقش‌ها',
+    table(
+      ['کاربر', 'نقش', 'عملیات'],
+      state.users.map((u, i) => [
+        esc(u.name),
+        roles[u.role],
+        u.name === session.user.name
+          ? t('حساب فعلی')
+          : allowed.includes(u.role)
+            ? action('ویرایش نقش', 'roleForm', false, i)
+            : '—',
+      ]),
+    ),
+    action('＋ کاربر جدید', 'newUser', true),
+  );
+}
+function accessPage() {
   contents.innerHTML =
-    panel(
-      'کاربران و نقش‌ها',
-      table(
-        ['کاربر', 'نقش', 'عملیات'],
-        state.users.map((u, i) => [
-          esc(u.name),
-          roles[u.role],
-          u.name === session.user.name
-            ? t('حساب فعلی')
-            : allowed.includes(u.role)
-              ? action('ویرایش نقش', 'roleForm', false, i)
-              : '—',
-        ]),
-      ),
-      action('＋ کاربر جدید', 'newUser', true),
-    ) +
     panel(
       'مجوزهای نقش‌ها',
       table(
@@ -1850,10 +2558,17 @@ logNav.innerHTML = markup(
   '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h14v18H5z M8 8h8 M8 12h8 M8 16h6"/></svg>لاگ‌ها',
 );
 const navigation = document.querySelector('.navigation');
-navigation.querySelector('.navitem:last-child').before(logNav);
+$('#backup-nav').before(logNav);
 const navItems = [...navigation.querySelectorAll('.navitem')];
-navItems[4].after(navItems[3]);
-navItems[8].remove();
+const administrationNav = $('#administration-nav');
+const administrationToggle = administrationNav.querySelector('button');
+const administrationList = $('#administration-links');
+const administrationLinks = [...administrationList.querySelectorAll('a')];
+function setAdministrationExpanded(expanded) {
+  administrationToggle.setAttribute('aria-expanded', String(expanded));
+  administrationList.hidden = !expanded;
+}
+administrationToggle.onclick = () => setAdministrationExpanded(administrationList.hidden);
 window.addEventListener('hashchange', render);
 window.addEventListener('unhandledrejection', (e) => {
   toast(e.reason?.message || 'عملیات انجام نشد');
@@ -1877,6 +2592,7 @@ setInterval(async () => {
   const next = await api('state');
   if (!session.user) return;
   state = next;
+  mapEditor.sync(state.mapLayout, canOpen(5));
   if (page !== 0) return;
   if (
     prev.length !== state.channels.length ||
@@ -1885,9 +2601,12 @@ setInterval(async () => {
     mapData();
     return;
   }
+  let statusChanged = false;
   for (let i = 0; i < cams.length; i++) {
     const channel = state.channels[i];
-    cams[i][2] = cameraStatus(channel);
+    const status = cameraStatus(channel);
+    statusChanged ||= cams[i][2] !== status;
+    cams[i][2] = status;
     cams[i][4] = channel.ping_status;
     cams[i][5] = channel.camera_mac;
     cams[i][6] = channel.video_status;
@@ -1897,6 +2616,7 @@ setInterval(async () => {
     ...['سالم', 'هشدار', 'قطع'].map((status) => cams.filter((c) => c[2] === status).length),
   ];
   document.querySelectorAll('.summary b').forEach((el, i) => (el.textContent = f(counts[i])));
+  if (active === null && statusChanged) refreshRecorderMarkers();
   if (active !== null) {
     nodes.forEach((n, i) => {
       if (n.camera !== undefined) labels[i].dataset.status = cams[n.camera][2];

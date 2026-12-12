@@ -4,7 +4,6 @@ import subprocess
 import sys
 import threading
 from datetime import datetime, timezone
-from functools import lru_cache
 
 from security import require
 from settings import DATA, FF, HIDE, SERVER, log
@@ -14,29 +13,6 @@ media_slots = threading.BoundedSemaphore(32)
 
 # VLC sends MPEG-TS over the pipe. Limit codec probing without discarding the first keyframe.
 LIVE_INPUT = ("-f", "mpegts", "-probesize", "262144", "-analyzeduration", "500000", "-fpsprobesize", "0")
-
-
-@lru_cache(maxsize=1)
-def replay_encoder():
-    result = subprocess.run(
-        [FF, "-hide_banner", "-encoders"],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
-        text=True,
-        check=True,
-        timeout=5,
-        creationflags=HIDE,
-    )
-    encoders = {
-        fields[1]
-        for line in result.stdout.splitlines()
-        if len(fields := line.split()) > 1 and fields[0].startswith("V")
-    }
-    if "libx264" in encoders:
-        return ["-c:v", "libx264", "-preset", "veryfast", "-tune", "zerolatency"]
-    if "h264_mf" in encoders:
-        return ["-c:v", "h264_mf", "-b:v", "2500k", "-bf", "0"]
-    require(False, "نسخهٔ FFmpeg روی سرور رمزگذار H.264 ندارد.")
 
 
 def ingest(location, *, live=False):

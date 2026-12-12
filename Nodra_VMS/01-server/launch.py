@@ -69,8 +69,8 @@ def main():
     from settings import BIND, PORT, SCHEME
 
     address = f"{SCHEME}://{BIND}:{PORT}"
-    if "--lan" in sys.argv:
-        print(f"Nodra VMS LAN: {address}", flush=True)
+    print(f"Nodra VMS: {address}", flush=True)
+    open_browser = "--no-browser" not in sys.argv
     try:
         with build_opener(ProxyHandler({})).open(address + "/api/session", timeout=1) as response:
             if response.headers.get("Server", "").strip() != "Nodra VMS":
@@ -82,11 +82,14 @@ def main():
         running = False
 
     if running:
-        webbrowser.open(address)
+        if open_browser:
+            webbrowser.open(address)
+        else:
+            print("Nodra VMS is already running.", flush=True)
     else:
         from web import run
 
-        run(lambda: webbrowser.open(address))
+        run((lambda: webbrowser.open(address)) if open_browser else None)
 
 
 if __name__ == "__main__":

@@ -19,9 +19,6 @@ PING_PERIOD = 30
 VIDEO_PERIOD = 300
 VIDEO_TIMEOUT = 12
 
-ping_status = {}
-video_status = {}
-camera_macs = {}
 video_lock = threading.Lock()
 manual_lock = threading.Lock()
 manual_check = None
@@ -93,13 +90,13 @@ def neighbor_macs():
 
 
 def refresh_macs(addresses):
-    global camera_macs
+    checked_at = time.time()
     with db() as c:
         devices = c.execute(
             "SELECT * FROM devices WHERE EXISTS (SELECT 1 FROM channels "
             "WHERE device=devices.id AND path LIKE '/cam/realmonitor?%' AND camera_ip<>'')"
         ).fetchall()
-    found = {ip: mac for ip, mac in camera_macs.items() if ip in addresses}
+    found = {}
     for device in devices:
         try:
             found.update(recorder_macs(device))
@@ -110,23 +107,44 @@ def refresh_macs(addresses):
             found.setdefault(ip, mac)
     except (OSError, subprocess.TimeoutExpired):
         pass
-    camera_macs = {ip: found[ip] for ip in addresses if ip in found}
+    with db() as c, c.cursor() as cursor:
+        cursor.executemany(
+            """INSERT INTO channel_monitoring (channel_id, mac_ip, camera_mac, mac_checked_at)
+               SELECT id, camera_ip, %s, %s FROM channels WHERE camera_ip=%s ORDER BY id
+               ON CONFLICT (channel_id) DO UPDATE SET mac_ip=EXCLUDED.mac_ip,
+                   camera_mac=EXCLUDED.camera_mac, mac_checked_at=EXCLUDED.mac_checked_at
+               WHERE channel_monitoring.mac_checked_at IS NULL
+                   OR channel_monitoring.mac_checked_at <= EXCLUDED.mac_checked_at""",
+            [(found[ip], checked_at, ip) for ip in sorted(addresses) if ip in found],
+        )
+
+
+def save_ping(replies, checked_at):
+    with db() as c, c.cursor() as cursor:
+        cursor.executemany(
+            """INSERT INTO channel_monitoring (channel_id, ping_ip, ping_status, ping_checked_at)
+               SELECT id, camera_ip, %s, %s FROM channels WHERE camera_ip=%s ORDER BY id
+               ON CONFLICT (channel_id) DO UPDATE SET ping_ip=EXCLUDED.ping_ip,
+                   ping_status=EXCLUDED.ping_status, ping_checked_at=EXCLUDED.ping_checked_at
+               WHERE channel_monitoring.ping_checked_at IS NULL
+                   OR channel_monitoring.ping_checked_at <= EXCLUDED.ping_checked_at""",
+            [(status, checked_at, ip) for ip, status in sorted(replies.items()) if status],
+        )
+
+
+def camera_addresses():
+    with db() as c:
+        return [row["camera_ip"] for row in c.execute("SELECT DISTINCT camera_ip FROM channels WHERE camera_ip<>''")]
 
 
 def network_loop():
-    global ping_status
     with ThreadPoolExecutor(max_workers=16) as pool:
         while True:
             started = time.monotonic()
             try:
-                with db() as c:
-                    addresses = [
-                        row["camera_ip"]
-                        for row in c.execute(
-                            "SELECT DISTINCT camera_ip FROM channels WHERE camera_ip<>''"
-                        )
-                    ]
-                ping_status = dict(zip(addresses, pool.map(ping_camera, addresses)))
+                addresses = camera_addresses()
+                checked_at = time.time()
+                save_ping(dict(zip(addresses, pool.map(ping_camera, addresses))), checked_at)
             except Exception:
                 log.warning("Camera network check failed")
             time.sleep(max(0, PING_PERIOD - (time.monotonic() - started)))
@@ -136,7 +154,7 @@ def mac_loop():
     time.sleep(4)
     while True:
         try:
-            refresh_macs(set(ping_status))
+            refresh_macs(camera_addresses())
         except Exception:
             log.warning("Camera MAC lookup failed")
         time.sleep(VIDEO_PERIOD)
@@ -185,16 +203,22 @@ def sample_frame(channel):
             media_slots.release()
 
 
-def video_source(channel):
-    return channel["camera_ip"], channel["stream"], channel["sub_stream"]
-
-
 def check_video(channel_id):
     with video_lock:
         channel = camera(channel_id)
         status = sample_frame(channel)
         if status:
-            video_status[channel_id] = video_source(channel), status
+            with db() as c:
+                c.execute(
+                    """INSERT INTO channel_monitoring
+                           (channel_id, video_ip, video_path, video_sub_path, video_status, video_checked_at)
+                       SELECT id, camera_ip, path, sub_path, %s, %s FROM channels
+                       WHERE id=%s AND camera_ip=%s AND path=%s AND sub_path=%s
+                       ON CONFLICT (channel_id) DO UPDATE SET video_ip=EXCLUDED.video_ip,
+                           video_path=EXCLUDED.video_path, video_sub_path=EXCLUDED.video_sub_path,
+                           video_status=EXCLUDED.video_status, video_checked_at=EXCLUDED.video_checked_at""",
+                    (status, time.time(), channel_id, channel["camera_ip"], channel["stream"], channel["sub_stream"]),
+                )
         return status
 
 
@@ -235,13 +259,14 @@ def start_manual_check():
 def run_manual_check(job, cameras):
     try:
         addresses = {row["camera_ip"] for row in cameras if row["camera_ip"]}
+        checked_at = time.time()
         with ThreadPoolExecutor(max_workers=8) as pool:
             replies = dict(zip(addresses, pool.map(ping_camera, addresses)))
         with manual_lock:
             for row, camera_row in zip(job["results"], cameras):
                 row["ping"] = replies.get(camera_row["camera_ip"], "")
             job["ping_done"] = True
-        ping_status.update(replies)
+        save_ping(replies, checked_at)
         for row in job["results"]:
             try:
                 status = check_video(row["id"])
@@ -267,8 +292,6 @@ def video_loop():
             with db() as c:
                 channels = [row["id"] for row in c.execute("SELECT id FROM channels")]
             random.shuffle(channels)
-            for old_id in video_status.keys() - set(channels):
-                video_status.pop(old_id, None)
             spacing = (VIDEO_PERIOD - VIDEO_TIMEOUT) / max(1, len(channels))
             for index, channel_id in enumerate(channels):
                 due = started + (index + random.random()) * spacing
@@ -285,13 +308,3 @@ def video_loop():
         except Exception:
             log.warning("Camera video sample failed")
         time.sleep(max(0, VIDEO_PERIOD - (time.monotonic() - started)))
-
-
-def channel_health(channel):
-    source = video_source(channel)
-    video = video_status.get(channel["id"])
-    return {
-        "ping_status": ping_status.get(channel["camera_ip"], ""),
-        "video_status": video[1] if video and video[0] == source else "",
-        "camera_mac": camera_macs.get(channel["camera_ip"], ""),
-    }

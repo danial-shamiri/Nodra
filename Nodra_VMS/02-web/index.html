@@ -22,17 +22,54 @@
       <div class="navitem ">
         <svg viewBox="0 0 24 24"><path d="M12 3l10 18H2z M12 9v5 M12 17v1" /></svg>رویدادها و هشدارها
       </div>
-      <div class="navitem ">
-        <svg viewBox="0 0 24 24"><path d="M2 7h8l2 2h10v11H2z" /></svg>پرونده‌ها و خروجی‌ها
+      <div class="navitem" role="link" aria-disabled="true">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 7h8l2 2h10v11H2z" /></svg>
+        <span>پرونده‌ها و خروجی‌ها</span>
+        <svg class="nav-lock" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 10h12v10H6z M8 10V7a4 4 0 0 1 8 0v3 M12 14v2" /></svg>
       </div>
       <p class="sidecap" id="adminNav">مدیریت سامانه</p>
       <div class="navitem ">
         <svg viewBox="0 0 24 24"><path d="M3 3h18v7H3z M3 14h18v7H3z M6 6h2 M6 17h2" /></svg>دستگاه‌ها و کانال‌ها
       </div>
-      <div class="navitem ">
-        <svg viewBox="0 0 24 24"><path d="M12 2l8 3v7q0 6-8 10-8-4-8-10V5z M8 12l3 3 5-6" /></svg>مدیریت و دسترسی‌ها
+      <div class="administration-nav" id="administration-nav" hidden>
+        <button type="button" class="navitem administration-toggle" aria-expanded="false" aria-controls="administration-links">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l8 3v7q0 6-8 10-8-4-8-10V5z M8 12l3 3 5-6" /></svg>
+          <span>مدیریت و دسترسی‌ها</span>
+          <svg class="administration-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
+        </button>
+        <div class="administration-links" id="administration-links" hidden>
+          <a href="#groups">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="9" cy="7" r="3" />
+              <path d="M3 20v-2a5 5 0 0 1 5-5h2a5 5 0 0 1 5 5v2z M16 4a3 3 0 0 1 0 6 M18 14a4 4 0 0 1 3 4v2h-3" />
+            </svg>
+            <span>مدیریت گروه‌ها</span>
+          </a>
+          <a href="#users">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="3" y="5" width="18" height="14" rx="2" />
+              <circle cx="9" cy="10" r="2" />
+              <path d="M6 16a3 3 0 0 1 6 0 M15 10h3 M15 14h3" />
+            </svg>
+            <span>مدیریت کاربران</span>
+          </a>
+          <a href="#access">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="8" cy="8" r="4" />
+              <path d="m11 11 9 9h-4v-3h-3v-3" />
+            </svg>
+            <span>مدیریت دسترسی‌ها</span>
+          </a>
+        </div>
       </div>
-      <div class="navitem">حساب من</div>
+      <a class="backup-nav" id="backup-nav" href="#backups" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v10m-4-4 4 4 4-4M6 12H4l-2 4v4h20v-4l-2-4h-2M2 16h20m-5 2h1" /></svg>
+        <span>مدیریت پشتیبان‌گیری</span>
+      </a>
+      <a class="navitem account-nav" href="#account">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="7" r="3.5" /><path d="M5 21v-3a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v3z" /></svg>
+        <span>حساب من</span>
+      </a>
     </aside>
     <main>
       <header><span>Nodra VMS</span><span class="mut">اتاق کنترل　 /　 داشبورد</span></header>
@@ -54,9 +91,15 @@
             <div class="row bar">
               <h2 id="mapTitle">نقشهٔ رکوردرها</h2>
               <div class="btns map-tools">
-                <select id="city-map" aria-label="نقشهٔ شهرستان" disabled>
-                  <option value="">نقشهٔ ایران</option>
-                </select>
+                <button type="button" id="map-settings" class="control" hidden>تنظیمات نقشه</button>
+                <button type="button" id="map-add" class="control" hidden>اضافه کردن</button>
+                <button type="button" id="map-undo" class="control" hidden>واگرد</button>
+                <button type="button" id="map-save" class="primary" hidden title="ذخیره" aria-label="ذخیره">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M4 3h12l5 5v13H3V3z M7 3v6h9V3 M7 21v-8h10v8"/>
+                  </svg>
+                </button>
+                <button type="button" id="map-cancel" class="control" hidden title="انصراف" aria-label="انصراف">×</button>
                 <button
                   id="back"
                   class="control"
@@ -80,13 +123,41 @@
                 </button>
               </div>
             </div>
-            <div class="map" id="map">
+            <div class="map" id="map" tabindex="0" aria-label="نقشهٔ رکوردرها">
               <canvas id="terrain"></canvas><canvas id="markers" aria-hidden="true"></canvas>
+              <div id="map-edit-hint" role="status" hidden></div>
+              <button id="map-iran-inset" class="map-iran-inset" type="button" aria-label="بازگشت به نقشهٔ ایران" hidden>
+                <canvas width="144" height="96" aria-hidden="true"></canvas>
+                <span>نقشهٔ ایران</span>
+              </button>
+              <div id="map-north" class="map-north" aria-label="شمال" hidden>▲<span>N</span></div>
+              <div id="map-zoom" class="map-zoom" role="group" aria-label="کنترل‌های نقشه" hidden>
+                <button type="button" data-map-zoom="in" aria-label="بزرگ‌نمایی" title="بزرگ‌نمایی">+</button>
+                <button type="button" data-map-zoom="out" aria-label="کوچک‌نمایی" title="کوچک‌نمایی">−</button>
+                <button type="button" data-map-zoom="reset" aria-label="بازگشت به نقشهٔ ایران" title="بازگشت به نقشهٔ ایران">⌖</button>
+              </div>
+              <div id="map-scale" class="map-scale" aria-hidden="true" hidden><i></i><span></span></div>
+              <aside id="map-recorder" class="map-recorder" aria-labelledby="map-recorder-title" hidden>
+                <div class="map-recorder-head">
+                  <strong id="map-recorder-title"></strong>
+                  <button type="button" class="map-recorder-close" aria-label="بستن" title="بستن">×</button>
+                </div>
+                <p>موقعیت شماتیک</p>
+                <div class="map-recorder-status"></div>
+                <button type="button" class="map-recorder-open">دوربین‌های رکوردر</button>
+              </aside>
             </div>
             <div class="details" id="details" aria-live="polite"></div>
           </section>
         </div>
-        <div class="row foot"><span class="terminal-credit">تحت لایسنس شرکت هیرونداد</span></div>
+        <div class="row foot">
+          <span class="terminal-credit">تحت لایسنس شرکت هیرونداد</span>
+          <details class="map-sources">
+            <summary>منابع نقشه</summary>
+            <a href="https://www.naturalearthdata.com/" target="_blank" rel="noopener noreferrer">Natural Earth</a>
+            <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap contributors</a>
+          </details>
+        </div>
       </section>
       <section id="workspace" hidden></section>
       <div id="notice" role="status" hidden></div>

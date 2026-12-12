@@ -1,4 +1,674 @@
 localizeStatic();
+const mapEditor = (() => {
+  const surface = document.getElementById('map');
+  const control = (name) => document.getElementById('map-' + name);
+  const settings = control('settings'), add = control('add'), save = control('save');
+  const cancel = control('cancel'), undo = control('undo'), hint = control('edit-hint');
+  const imageURL = (model) => '/map-model-' + model + '.png';
+  let saved = { revision: -1, items: [] }, draft = null, allowed = false, saving = false;
+  let pending = '', pointer = null, naming = null;
+  const pins = new Map();
+  const ghost = document.createElement('span');
+  ghost.className = 'site-tag site-ghost';
+  ghost.hidden = true;
+  surface.append(ghost);
+
+  function showSite(item, pin) {
+    if (saving || pending || naming) return;
+    const editing = !!draft;
+    const assigned = new Set(item.recorders);
+    if (!editing) {
+      focusSite(item, state.devices.filter((device) => assigned.has(device.id)), pin);
+      return;
+    }
+    const taken = new Set(draft?.items.filter((other) => other !== item).flatMap((other) => other.recorders));
+    const devices = state.devices.filter((device) => !taken.has(device.id));
+    popup('ویرایش سازه',
+      '<div class="site-view"><img alt="" src="' + imageURL(item.model) + '"><div>' +
+      '<label>' + t('نام سازه') + '<input maxlength="80" class="site-name"></label>' +
+      '<p>' + t('انتخاب رکوردرها') + '</p><div class="site-devices"></div>' +
+      '<button type="button" class="primary site-apply">' + t('تأیید') + '</button>' +
+      '</div></div>');
+    const list = modal.querySelector('.site-devices');
+    if (!devices.length) list.textContent = t('رکوردر آزادی وجود ندارد.');
+    for (const device of devices) {
+      const row = document.createElement('label');
+      const check = document.createElement('input');
+      check.type = 'checkbox';
+      check.checked = assigned.has(device.id);
+      check.value = device.id;
+      row.append(check);
+      row.append(document.createTextNode(device.name));
+      list.append(row);
+    }
+    const field = modal.querySelector('.site-name');
+    field.value = item.name;
+    modal.querySelector('.site-apply').onclick = () => {
+      if (!field.value.trim()) return field.focus();
+      item.name = field.value.trim();
+      item.recorders = Array.from(list.querySelectorAll('input:checked'), (check) => Number(check.value));
+      modal.close();
+      update();
+    };
+  }
+  function rebuildPins() {
+    for (const pin of pins.values()) pin.remove();
+    pins.clear();
+    for (const item of (draft || saved).items) {
+      const pin = document.createElement(item === naming ? 'form' : 'button');
+      pin.className = 'site-tag';
+      if (item === naming) {
+        pin.innerHTML = '<input maxlength="80" required><button type="submit">✓</button>';
+        const field = pin.querySelector('input');
+        field.placeholder = t('نام سازه');
+        field.setAttribute('aria-label', field.placeholder);
+        pin.querySelector('button').setAttribute('aria-label', t('تأیید'));
+        pin.onsubmit = (event) => {
+          event.preventDefault();
+          if (!field.value.trim()) return field.focus();
+          item.name = field.value.trim();
+          naming = null;
+          update();
+          showSite(item);
+        };
+      } else {
+        pin.textContent = item.name;
+        pin.title = item.name;
+        pin.onclick = () => showSite(item, pin);
+      }
+      pins.set(item, pin);
+      surface.append(pin);
+    }
+    if (naming) pins.get(naming).querySelector('input').focus({ preventScroll: true });
+  }
+
+  function update() {
+    settings.hidden = !allowed || !!draft || active !== null || !!motion;
+    add.hidden = cancel.hidden = save.hidden = hint.hidden = !draft;
+    undo.hidden = !draft || (!pending && draft.items.length === draft.original);
+    cancel.disabled = undo.disabled = saving;
+    save.disabled = add.disabled = saving || !!pending || !!naming;
+    rebuildPins();
+    surface.classList.toggle('map-editing', !!draft);
+    surface.classList.toggle('map-placing', !!pending);
+    hint.textContent = t(naming ? 'نام سازه را وارد کنید.' : pending ? 'محل سازه را روی نقشه انتخاب کنید.' : 'ویرایش نقشه');
+    needsDraw = true;
+  }
+
+  settings.onclick = () => {
+    if (!allowed || motion || active !== null) return;
+    const ids = new Set(state.devices.map((device) => device.id));
+    draft = { revision: saved.revision, original: saved.items.length,
+      items: saved.items.map((item) => ({ ...item, recorders: item.recorders.filter((id) => ids.has(id)) })) };
+    releaseHover();
+    hover.strength = 0;
+    fullGround = true;
+    update();
+  };
+  cancel.onclick = () => {
+    naming = null;
+    pending = '';
+    draft = null;
+    update();
+  };
+  undo.onclick = () => {
+    naming = null;
+    if (pending) pending = '';
+    else if (draft.items.length > draft.original) draft.items.pop();
+    update();
+  };
+  add.onclick = () => {
+    if (draft.items.length >= 200) return toast('حداکثر ۲۰۰ سازه مجاز است.');
+    const card = (type, model, title) =>
+      '<button type="button" data-model="' + type + '" aria-pressed="false"><img alt="" src="' +
+      imageURL(model) + '"><strong>' + t(title) + '</strong></button>';
+    popup('اضافه کردن', '<div class="model-picker">' +
+      card('building', '4', 'ساختمان') + card('factory', 'factory', 'کارخانه') +
+      '</div><label class="floor-picker" hidden>' + t('تعداد طبقات') +
+      '<select><option value="">' + t('انتخاب کنید') + '</option>' +
+      Array.from({ length: 10 }, (_, index) => '<option value="' + (index + 1) + '">' +
+        f(index + 1) + ' ' + t('طبقه') + '</option>').join('') +
+      '</select></label><button type="button" class="primary model-place" disabled>' +
+      t('جایگذاری داخل نقشه') + '</button>');
+    const cards = modal.querySelectorAll('[data-model]');
+    const floors = modal.querySelector('.floor-picker'), select = floors.querySelector('select');
+    const placeButton = modal.querySelector('.model-place');
+    let choice = '';
+    for (const cardButton of cards) cardButton.onclick = () => {
+      for (const other of cards) other.setAttribute('aria-pressed', String(other === cardButton));
+      floors.hidden = cardButton.dataset.model !== 'building';
+      choice = floors.hidden ? 'factory' : select.value;
+      placeButton.disabled = !choice;
+    };
+    select.onchange = () => {
+      choice = select.value;
+      cards[0].querySelector('img').src = imageURL(choice || '4');
+      placeButton.disabled = !choice;
+    };
+    placeButton.onclick = () => {
+      pending = choice;
+      pointer = null;
+      ghost.textContent = t(choice === 'factory' ? 'کارخانه' : 'ساختمان');
+      modal.close();
+      surface.focus({ preventScroll: true });
+      update();
+    };
+  };
+  save.onclick = async () => {
+    saving = true;
+    update();
+    try {
+      saved = await api('map-layout', { revision: draft.revision, items: draft.items });
+      draft = null;
+      toast('نقشه ذخیره شد.');
+    } catch (error) {
+      toast(error.message);
+    } finally {
+      saving = false;
+      update();
+    }
+  };
+  function position(event) {
+    const rect = surface.getBoundingClientRect();
+    return [event.clientX - rect.left - surface.clientLeft, event.clientY - rect.top - surface.clientTop];
+  }
+  surface.addEventListener('pointermove', (event) => {
+    if (!pending) return;
+    pointer = event.target.closest('button,a,aside') ? null : position(event);
+    needsDraw = true;
+  });
+  surface.addEventListener('pointerleave', () => {
+    pointer = null;
+    needsDraw = true;
+  });
+  function place(event) {
+    if (!pending || !draft || !w || !h) return false;
+    const [left, top] = position(event);
+    const unit = mapUnit() * viewScale;
+    const east = (left - w / 2 - pan.x) / unit;
+    const south = (top - h / 2 - pan.y) / unit;
+    const relief = mapRelief(viewScale) / unit;
+    let worldZ = south;
+    for (let step = 0; relief && step < 8; step++) {
+      worldZ = south + relief * height(mapOrigin.x + east - mapSkew * worldZ,
+        mapOrigin.z + worldZ, animationTime * tau / 8);
+    }
+    naming = { model: pending, x: mapOrigin.x + east - mapSkew * worldZ, z: mapOrigin.z + worldZ,
+      name: '', recorders: [] };
+    draft.items.push(naming);
+    pending = '';
+    update();
+    return true;
+  }
+  function draw(project) {
+    const hide = !allowed || !!draft || active !== null || !!motion || !!siteTravel || !!siteScene;
+    if (settings.hidden !== hide) settings.hidden = hide;
+    const occupied = [];
+    for (const [item, pin] of pins) {
+      const [left, top] = project(item.x, item.z);
+      const raised = top - lift(left, top);
+      pin.hidden = active !== null || !!motion || left < 0 || left > w || raised < 0 || raised > h;
+      if (!pin.hidden) {
+        const horizontal = item === naming ? Math.min(w - 105, Math.max(105, left)) : left;
+        let vertical = item === naming ? Math.min(h - 24, Math.max(24, raised)) : raised;
+        if (!draft && pins.size > 1) {
+          const halfWidth = pin.offsetWidth / 2 + 3;
+          const halfHeight = pin.offsetHeight / 2 + 3;
+          const overlaps = (y) => occupied.some((other) =>
+            Math.abs(horizontal - other.x) < halfWidth + other.halfWidth &&
+            Math.abs(y - other.y) < halfHeight + other.halfHeight);
+          if (overlaps(vertical)) {
+            for (let distance = 2 * halfHeight; distance < h; distance += 2 * halfHeight) {
+              const free = [raised + distance, raised - distance].find((y) =>
+                y >= halfHeight && y <= h - halfHeight && !overlaps(y));
+              if (free === undefined) continue;
+              vertical = free;
+              break;
+            }
+          }
+          occupied.push({ x: horizontal, y: vertical, halfWidth, halfHeight });
+        }
+        pin.style.transform = 'translate3d(' + horizontal + 'px,' + vertical + 'px,0) translate(-50%,-50%)';
+      }
+    }
+    ghost.hidden = !pending || !pointer;
+    if (!ghost.hidden) ghost.style.transform = 'translate3d(' + pointer[0] + 'px,' + pointer[1] + 'px,0) translate(-50%,-50%)';
+  }
+  function sync(layout, editable) {
+    siteScene?.updateCameras();
+    const changed = allowed !== (editable && !!layout);
+    allowed = editable && !!layout;
+    if (layout && layout.revision > saved.revision) {
+      saved = { revision: layout.revision, items: layout.items.map((item, index) => ({
+        ...item, recorders: item.recorders || [],
+        name: item.name || t(item.model === 'factory' ? 'کارخانه' : 'ساختمان') + ' ' + f(index + 1),
+      })) };
+      if (!draft) update();
+    } else if (changed) update();
+  }
+  return { sync, draw, place, get editing() { return !!draft; } };
+})();
+
+let siteTravel = null;
+let siteScene = null;
+
+function focusSite(item, devices, pin) {
+  if (siteTravel || siteScene || motion) return;
+  releaseHover();
+  hover.strength = 0;
+  const before = { x: pan.x, y: pan.y, scale: viewScale };
+  const unit = mapUnit() * viewScale;
+  siteTravel = {
+    start: performance.now(), before, item, devices, pin,
+    fromX: -pan.x / unit, fromZ: -pan.y / unit,
+    scale: Math.min(maximumMapScale, Math.max(streetDetailScale, viewScale * 2.8)),
+  };
+  if (reduced) advanceSite(siteTravel.start + 650);
+}
+
+function advanceSite(now) {
+  if (!siteTravel) return;
+  const { start, before, item, devices, pin, fromX, fromZ, scale } = siteTravel;
+  const progress = Math.min(1, Math.max(0, (now - start) / 650));
+  const ease = progress * progress * (3 - 2 * progress);
+  viewScale = before.scale * (scale / before.scale) ** ease;
+  const unit = mapUnit() * viewScale;
+  const x = item.x - mapOrigin.x + mapSkew * (item.z - mapOrigin.z);
+  const z = item.z - mapOrigin.z;
+  pan.x = -unit * (fromX + (x - fromX) * ease);
+  pan.y = -unit * (fromZ + (z - fromZ) * ease);
+  if (progress === 1) {
+    siteTravel = null;
+    showSiteModel(item, devices, before, pin);
+  }
+  needsDraw = true;
+}
+
+function showSiteModel(item, devices, before, pin) {
+  const panel = document.createElement('section');
+  panel.className = 'site-map-scene';
+  panel.setAttribute('aria-label', t('نمای سه‌بعدی سازه'));
+  panel.innerHTML =
+    '<header class="site-scene-header"><strong class="site-title"></strong>' +
+    '<button type="button" class="secondary site-back">' + t('بازگشت به نقشه') + '</button></header>' +
+    '<div class="site-scene-content"><div class="site-model-stage"><canvas tabindex="0"></canvas>' +
+    '<div class="site-recorder-labels"></div><div class="site-model-controls">' +
+    '<button type="button" data-turn="-1" aria-label="' + t('چرخش به چپ') + '">↶</button>' +
+    '<button type="button" data-turn="1" aria-label="' + t('چرخش به راست') + '">↷</button></div></div>' +
+    '<aside class="site-camera-panel" aria-label="' + t('دوربین‌های رکوردر') + '" hidden>' +
+    '<div class="site-camera-header"><strong></strong><button type="button" class="secondary" aria-label="' +
+    t('بستن') + '">×</button></div><div class="site-cameras"></div></aside></div>';
+  panel.querySelector('.site-title').textContent = item.name;
+  const backButton = panel.querySelector('.site-back');
+  const stage = panel.querySelector('.site-model-stage');
+  const canvas = stage.querySelector('canvas');
+  canvas.setAttribute('aria-label', t('نمای سه‌بعدی سازه'));
+  const recorders = stage.querySelector('.site-recorder-labels');
+  const inventory = panel.querySelector('.site-camera-panel');
+  const cameras = inventory.querySelector('.site-cameras');
+  let selectedRecorder = null;
+  let previousChannels = '';
+
+  function updateCameras() {
+    if (!selectedRecorder) return;
+    const channels = state.channels.filter((channel) => channel.device === selectedRecorder.id);
+    const canRename = canOpen(5);
+    const signature = JSON.stringify([canRename, channels.map(({ id, name }) => [id, name])]);
+    if (signature === previousChannels) return;
+    previousChannels = signature;
+    const focused = document.activeElement;
+    const focusKey = cameras.contains(focused) && focused.dataset.cameraId;
+    cameras.replaceChildren();
+    if (!channels.length) cameras.textContent = t('دوربینی ثبت نشده است.');
+    for (const channel of channels) {
+      const row = mk(cameras, 'site-camera-row');
+      row.type = 'button';
+      row.textContent = channel.name;
+      row.dataset.cameraId = channel.id;
+      row.setAttribute('aria-haspopup', 'menu');
+      const showActions = (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        openCameraMenu(event, row, cameraActions(channel.id));
+      };
+      row.onclick = showActions;
+      row.oncontextmenu = showActions;
+      row.onkeydown = (event) => {
+        if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) showActions(event);
+      };
+    }
+    if (focusKey) cameras.querySelector('[data-camera-id="' + focusKey + '"]')?.focus({ preventScroll: true });
+  }
+  function hideCameras() {
+    const target = recorders.querySelector('[aria-pressed="true"]');
+    target?.setAttribute('aria-pressed', 'false');
+    inventory.hidden = true;
+    selectedRecorder = null;
+    target?.focus({ preventScroll: true });
+  }
+  inventory.querySelector('button').onclick = hideCameras;
+  if (!devices.length) recorders.textContent = t('رکوردری به این سازه متصل نیست.');
+  for (const device of devices) {
+    const button = mk(recorders, 'site-recorder');
+    button.textContent = device.name;
+    button.setAttribute('aria-pressed', 'false');
+    button.onclick = () => {
+      if (selectedRecorder === device) return hideCameras();
+      for (const recorder of recorders.children) recorder.setAttribute('aria-pressed', String(recorder === button));
+      selectedRecorder = device;
+      inventory.querySelector('strong').textContent = device.name;
+      inventory.hidden = false;
+      previousChannels = '';
+      updateCameras();
+      cameras.scrollTop = 0;
+    };
+  }
+  map.classList.add('map-site-open');
+  map.append(panel);
+  const dispose = mountSiteModel(canvas, stage, item.model);
+  siteScene = { updateCameras };
+  function closeScene() {
+    dispose?.();
+    panel.remove();
+    map.classList.remove('map-site-open');
+    siteScene = null;
+    viewScale = before.scale;
+    pan.x = before.x;
+    pan.y = before.y;
+    constrainOverview();
+    needsDraw = true;
+    queueCountyUpdate();
+    (pin.isConnected ? pin : map).focus({ preventScroll: true });
+  }
+  backButton.onclick = closeScene;
+  panel.onkeydown = (event) => {
+    if (event.key !== 'Escape') return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (!inventory.hidden) hideCameras();
+    else closeScene();
+  };
+  backButton.focus({ preventScroll: true });
+}
+
+function siteModelMesh(model) {
+  const materials = {
+    wall: '#203b3d', glass: '#20535a', mullion: '#739694', roof: '#2a4847',
+    slab: '#4d6864', mint: '#78d6b1', gold: '#cda66e', wood: '#a47a51',
+    soil: '#314b41', herbs: '#709479', leaves: '#4e795f', tank: '#647977',
+    shutter: '#405755', concrete: '#536762', plinth: '#1e393c',
+  };
+  const triangles = [];
+  function face(points, material) {
+    const [a, b, c] = points;
+    const u = b.map((value, i) => value - a[i]), v = c.map((value, i) => value - a[i]);
+    const normal = [u[1]*v[2]-u[2]*v[1], u[2]*v[0]-u[0]*v[2], u[0]*v[1]-u[1]*v[0]];
+    const length = Math.hypot(...normal);
+    if (!length) return;
+    const shade = .72 + .28 * Math.max(0, (.25*normal[0]+.79*normal[1]+.55*normal[2])/length);
+    const color = materials[material].slice(1).match(/../g).map((hex) => parseInt(hex, 16) / 255 * shade);
+    for (let i = 1; i < points.length - 1; i++) triangles.push({ points: [a, points[i], points[i+1]], color });
+  }
+  function box(x, y, z, width, height, depth, material) {
+    const a = x-width/2, b = x+width/2, c = y+height, d = z-depth/2, e = z+depth/2;
+    const p = [[a,y,d],[b,y,d],[b,y,e],[a,y,e],[a,c,d],[b,c,d],[b,c,e],[a,c,e]];
+    for (const indices of [[3,2,6,7],[1,0,4,5],[2,1,5,6],[0,3,7,4],[7,6,5,4],[0,1,2,3]]) {
+      face(indices.map((i) => p[i]), material);
+    }
+  }
+  function cylinder(x, y, z, radius, height, material) {
+    const ring = Array.from({ length: 28 }, (_, i) => [
+      x + radius * Math.cos(i*Math.PI/14), y, z + radius * Math.sin(i*Math.PI/14),
+    ]);
+    const top = ring.map(([px, py, pz]) => [px, py+height, pz]);
+    face(top.slice().reverse(), material);
+    face(ring, material);
+    for (let i = 0; i < ring.length; i++) {
+      const j = (i+1) % ring.length;
+      face([ring[j], top[j], top[i], ring[i]].reverse(), material);
+    }
+  }
+  function glazing(x, y, z, width, height, divisions, side = false) {
+    const panel = (offset, raise, span, tall, material, depth = .035) => {
+      if (side) box(x, y+raise, z+offset, depth, tall, span, material);
+      else box(x+offset, y+raise, z, span, tall, depth, material);
+    };
+    panel(0, 0, width, height, 'glass');
+    for (const level of [0, height-.025]) panel(0, level, width, .025, 'mullion', .065);
+    for (let i = 0; i <= divisions; i++) panel((i/divisions-.5)*width, 0, .026, height, 'mullion', .065);
+  }
+  function planter(x, y, z, width) {
+    box(x,y,z,width,.15,.46,'slab');
+    box(x,y+.15,z,width-.08,.025,.36,'soil');
+    for (let i = 0; i < Math.round(width*10); i++) {
+      const px = x + (i+.5)/(Math.round(width*10))*width-width/2;
+      const pz = z + Math.sin(i*2.7)*.12, base = y+.17;
+      for (let blade = 0; blade < 4; blade++) {
+        const angle = blade*1.57+i*2.4, tall = .13 + .15*Math.abs(Math.sin(i*4.1+blade));
+        face([[px-.035,base,pz],[px+.035,base,pz],
+          [px+Math.cos(angle)*.1,base+tall,pz+Math.sin(angle)*.13]], blade%2 ? 'herbs' : 'leaves');
+      }
+    }
+  }
+  function bench(x, y, z) {
+    box(x,y+.24,z,1.35,.07,.29,'wood');
+    box(x,y+.38,z-.13,1.35,.13,.06,'wood');
+    for (const dx of [-.54,.54]) box(x+dx,y,z,.055,.5,.22,'slab');
+  }
+  function pergola(x, y, z, width) {
+    for (const dx of [-width/2,width/2]) for (const dz of [-.48,.48]) box(x+dx,y,z+dz,.045,.93,.045,'gold');
+    for (const dz of [-.48,.48]) box(x,y+.9,z+dz,width+.1,.045,.045,'gold');
+    for (let i = 0; i <= 10; i++) box(x+(i/10-.5)*width,y+.945,z,.033,.036,1.07,'gold');
+    bench(x,y,z);
+  }
+
+  if (model === 'factory') {
+    box(0,-.085,.25,11.3,.085,5.6,'plinth');
+    box(.25,0,0,9.7,2.9,4.2,'wall');
+    for (let bay = 0; bay < 3; bay++) {
+      const a = -4.43+bay*2.55, b = a+2.22, c = a+2.55, back = -2.04, front = 2.04;
+      const p = [[a,2.9,front],[b,3.7,front],[c,2.9,front],[a,2.9,back],[b,3.7,back],[c,2.9,back]];
+      face([p[0],p[2],p[1]],'glass');
+      face([p[3],p[4],p[5]],'wall');
+      face([p[3],p[0],p[1],p[4]],'roof');
+      face([p[1],p[2],p[5],p[4]],'slab');
+      for (let i = 1; i <= 7; i++) box(a+(b-a)*i/7,2.9,front+.01,.026,.79*i/7,.028,'mullion');
+    }
+    for (const [x,width,sections] of [[-2.65,3.18,7],[1.04,.88,3],[3.48,2.6,8]]) {
+      glazing(x,1.94,2.115,width,.56,sections);
+    }
+    for (const x of [3.93,4.95]) {
+      cylinder(x,0,-1.7,.39,4.7,'tank');
+      cylinder(x,4.09,-1.7,.402,.035,'slab');
+      for (let i = 0; i < 10; i++) {
+        const angle = i*Math.PI/5;
+        box(x+.37*Math.cos(angle),4.7,-1.7+.37*Math.sin(angle),.027,.18,.027,'gold');
+      }
+      cylinder(x,4.7,-1.7,.065,.37,'tank');
+    }
+    box(4.44,5.025,-1.7,1.08,.12,.12,'tank');
+    box(-3.13,0,2.55,4.28,1.55,1.15,'wall');
+    glazing(-3.05,.08,3.134,3.18,1.16,7);
+    glazing(-3.35,.035,3.18,.82,.78,2);
+    box(-3.28,1.24,2.98,4.34,.09,1.08,'mint');
+    for (const x of [-5.37,-1.18]) box(x,0,3.46,.064,1.24,.064,'mint');
+    planter(-4.84,0,3.38,.66);
+    box(3.12,.02,2.26,2.34,.28,.8,'concrete');
+    box(3.04,.3,2.13,1.24,1.13,.08,'shutter');
+    for (let i = 0; i < 12; i++) box(3.04,.32+i*.091,2.18,1.21,.015,.017,'tank');
+    for (const x of [2.2,3.88]) box(x,.29,2.15,.095,1.53,.1,'mint');
+    box(3.04,1.75,2.15,1.77,.095,.1,'mint');
+    box(4.46,.3,2.14,.42,1.02,.08,'glass');
+    for (let i = 0; i < 6; i++) {
+      box(4.27+i*.125,0,2.52,.13,.31-i*.045,.55,'concrete');
+      box(4.27+i*.125,.22-i*.031,2.78,.025,.31,.025,'gold');
+    }
+  } else {
+    const floors = Number(model) || 1, halfWidth = 3.85, halfDepth = 1.65;
+    box(0,-.07,0,7.88,.07,3.5,'plinth');
+    box(0,0,0,7.7,floors,3.3,'wall');
+    for (let floor = 0; floor < floors; floor++) {
+      const ground = floor === 0;
+      for (const side of [-1,1]) {
+        glazing(side*(ground ? 2.34 : 1.87),floor+.17,1.668,ground ? 2.46 : 3.46,.62,4);
+        glazing(side*3.86,floor+.17,0,2.89,.62,4,true);
+        glazing(side*1.87,floor+.17,-1.669,3.46,.62,4);
+      }
+      box(0,floor+.94,0,7.74,.026,3.34,'mullion');
+    }
+    glazing(0,.035,1.696,1.25,.65,2);
+    for (const x of [-.055,.055]) box(x,.28,1.742,.014,.12,.018,'gold');
+    box(0,.69,1.82,1.92,.048,.53,'mint');
+    box(0,0,1.8,1.62,.043,.48,'slab');
+    box(0,floors,0,7.74,.052,3.34,'roof');
+    for (const z of [-halfDepth,halfDepth]) {
+      box(0,floors+.24,z,7.7,.023,.023,'mullion');
+      box(0,floors+.12,z,7.7,.023,.023,'mullion');
+      for (let i = -3; i <= 3; i++) box(i*1.27,floors,z,.026,.26,.026,'mullion');
+    }
+    for (const x of [-halfWidth,halfWidth]) {
+      box(x,floors+.24,0,.023,.023,3.3,'mullion');
+      box(x,floors+.12,0,.023,.023,3.3,'mullion');
+      for (let i = -2; i <= 2; i++) box(x,floors,i*.81,.026,.26,.026,'mullion');
+    }
+    const y = floors+.052;
+    const roofs = [
+      { planters: [[0,0,1.85]] },
+      { planters: [[-1.6,-.6,2.05]], benches: [[.65,-.42]] },
+      { planters: [[-1.9,-.72,2.3],[1.7,-.72,2.35]], benches: [[0,-.47]], deck: true },
+      { planters: [[1.82,-.63,2.3]], pergolas: [[-1.81,-.55,2.18]] },
+      { planters: [[-1.85,-.65,2.36]], pergolas: [[1.7,-.65,2.19]], deck: true },
+      { planters: [[-2.23,-.52,1.38],[2.12,-.52,1.51]], pergolas: [[0,-.67,2.85]], deck: true },
+      { planters: [[-2.05,-.8,2.37],[1.9,-.8,2.4]], benches: [[0,-.57]], pergolas: [[-1.78,-.2,1.93]], deck: true },
+      { planters: [[-2.37,.64,1.55],[2.3,.64,1.55]], pergolas: [[0,-.73,3.52]], deck: true },
+      { planters: [[-1.95,-.66,2.5],[-2.2,.65,1.5]], pergolas: [[1.64,-.64,2.18]], deck: true },
+      { planters: [[-1.85,-.85,2.45],[1.8,-.85,2.44],[-2.65,.91,1.4],[2.62,.91,1.4]], pergolas: [[-1.91,-.28,1.9],[1.91,-.28,1.9],[0,-1.02,2.2]], deck: true },
+    ][Math.min(floors,10)-1];
+    for (const [x,z,width] of roofs.planters) planter(x,y,z,width);
+    for (const [x,z] of roofs.benches || []) bench(x,y,z);
+    for (const [x,z,width] of roofs.pergolas || []) pergola(x,y,z,width);
+    if (roofs.deck) {
+      box(0,y,.82,2.5,.034,.56,'mint');
+      box(0,y+.034,.82,2.44,.012,.51,'roof');
+    }
+  }
+  return triangles;
+}
+
+function mountSiteModel(canvas, stage, model) {
+  const mesh = siteModelMesh(model);
+  const gl = canvas.getContext('webgl', { alpha: true, antialias: true });
+  if (!gl) {
+    canvas.hidden = true;
+    stage.querySelector('.site-model-controls').hidden = true;
+    const fallback = document.createElement('img');
+    fallback.alt = t('مدل شماتیک');
+    fallback.src = '/map-model-' + model + '.png';
+    stage.append(fallback);
+    return;
+  }
+  const compile = (type, source) => {
+    const shader = gl.createShader(type);
+    gl.shaderSource(shader, source);
+    gl.compileShader(shader);
+    return shader;
+  };
+  const program = gl.createProgram();
+  gl.attachShader(program, compile(gl.VERTEX_SHADER, `
+    attribute vec3 position, color;
+    uniform vec2 angle, fit;
+    uniform float center, depthScale;
+    varying vec3 paint;
+    void main() {
+      float c = cos(angle.x), s = sin(angle.x);
+      float ct = cos(angle.y), st = sin(angle.y);
+      float y = position.y - center;
+      float z = -s * position.x + c * position.z;
+      gl_Position = vec4((c * position.x + s * position.z) * fit.x,
+        (y * ct - z * st) * fit.y, -(y * st + z * ct) * depthScale, 1.0);
+      paint = color;
+    }`));
+  gl.attachShader(program, compile(gl.FRAGMENT_SHADER, `
+    precision mediump float;
+    varying vec3 paint;
+    void main() { gl_FragColor = vec4(paint, 1.0); }`));
+  gl.linkProgram(program);
+  gl.useProgram(program);
+  const vertices = new Float32Array(mesh.flatMap(({ points, color }) => points.flatMap((point) => [...point,...color])));
+  const buffer = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+  gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.STATIC_DRAW);
+  for (const [attribute, offset] of [['position',0], ['color',12]]) {
+    const location = gl.getAttribLocation(program, attribute);
+    gl.enableVertexAttribArray(location);
+    gl.vertexAttribPointer(location,3,gl.FLOAT,false,24,offset);
+  }
+  const uniform = Object.fromEntries(['angle','fit','center','depthScale'].map((name) =>
+    [name, gl.getUniformLocation(program, name)]));
+  const top = Math.max(...mesh.flatMap(({ points }) => points.map((point) => point[1])));
+  const radius = Math.max(...mesh.flatMap(({ points }) => points.map(([x,,z]) => Math.hypot(x,z))));
+  const recorderLabels = stage.querySelector('.site-recorder-labels');
+  gl.enable(gl.DEPTH_TEST);
+  gl.uniform1f(uniform.center, top/2);
+  gl.uniform1f(uniform.depthScale, 1/(top+radius));
+  let yaw = -.35, tilt = model === 'factory' ? .26 : .41, drag;
+
+  function draw() {
+    const { width, height } = canvas.getBoundingClientRect();
+    if (!width || !height) return;
+    const ratio = Math.min(2, devicePixelRatio || 1);
+    const pixelWidth = Math.round(width * ratio), pixelHeight = Math.round(height * ratio);
+    if (canvas.width !== pixelWidth) canvas.width = pixelWidth;
+    if (canvas.height !== pixelHeight) canvas.height = pixelHeight;
+    gl.viewport(0,0,pixelWidth,pixelHeight);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    const scale = Math.min(width/(radius*2.15), height/(top*Math.cos(tilt)+radius*2*Math.sin(tilt)+.5));
+    if (recorderLabels) {
+      const roofY = height / 2 - top / 2 * Math.cos(tilt) * scale;
+      recorderLabels.style.top = Math.max(12, roofY - recorderLabels.offsetHeight - 14) + 'px';
+    }
+    gl.uniform2f(uniform.angle,yaw,tilt);
+    gl.uniform2f(uniform.fit,2*scale/width,2*scale/height);
+    gl.drawArrays(gl.TRIANGLES,0,vertices.length/6);
+  }
+
+  canvas.onpointerdown = (event) => {
+    if (drag || event.button !== 0) return;
+    drag = { id: event.pointerId, x: event.clientX, y: event.clientY };
+    canvas.focus({ preventScroll: true });
+    canvas.setPointerCapture(event.pointerId);
+  };
+  canvas.onpointermove = (event) => {
+    if (drag?.id !== event.pointerId) return;
+    yaw += (event.clientX - drag.x) * .012;
+    tilt = Math.max(.18, Math.min(1.25, tilt + (event.clientY - drag.y) * .009));
+    drag.x = event.clientX;
+    drag.y = event.clientY;
+    draw();
+  };
+  canvas.onlostpointercapture = (event) => { if (drag?.id === event.pointerId) drag = null; };
+  canvas.onkeydown = (event) => {
+    if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) return;
+    event.preventDefault();
+    if (event.key === 'ArrowLeft') yaw -= .22;
+    if (event.key === 'ArrowRight') yaw += .22;
+    if (event.key === 'ArrowUp') tilt = Math.min(1.25, tilt + .1);
+    if (event.key === 'ArrowDown') tilt = Math.max(.18, tilt - .1);
+    draw();
+  };
+  for (const button of stage.querySelectorAll('[data-turn]')) button.onclick = () => {
+    yaw += Number(button.dataset.turn) * .35;
+    draw();
+  };
+  const resize = new ResizeObserver(draw);
+  resize.observe(canvas);
+  draw();
+  return () => {
+    resize.disconnect();
+    gl.deleteBuffer(buffer);
+    gl.deleteProgram(program);
+  };
+}
 
 const countyRevision = document.currentScript?.dataset.atlasVersion;
 const cams = [];
@@ -27,6 +697,10 @@ const [, , capitalX, capitalZ] = iranMap.places.find(([, name]) => name === 'Teh
 const overviewScale = 1;
 const detailScale = 1.68;
 const countyDetailScale = 7;
+const streetDetailScale = 24;
+const maximumMapScale = 720;
+const streetCellSize = 0.05;
+const streetOrigin = -1.5;
 const mapUnit = () => Math.min(w / 2.95, h / 2.3);
 const tehranPosition = (x, z) => [
   capitalX + (x + 0.084) * tehranScale,
@@ -49,7 +723,16 @@ let countyIndex = [],
   countyRequests = 0,
   countyIndexFailed = false;
 const countyCache = new Map();
-const cityMap = document.getElementById('city-map');
+const cityInset = document.getElementById('map-iran-inset');
+const cityNorth = document.getElementById('map-north');
+const cityZoom = document.getElementById('map-zoom');
+const cityDistance = document.getElementById('map-scale');
+const recorderCard = document.getElementById('map-recorder');
+const recorderTitle = document.getElementById('map-recorder-title');
+const recorderHealth = recorderCard.querySelector('.map-recorder-status');
+let cardNode = null, cardDismissed = false, cityControlsVisible = false;
+let streetIndex, streetIndexRequest, streetActive = [], streetRequests = 0;
+const streetCache = new Map();
 const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const isCityScale = () => active === null && viewScale >= countyDetailScale;
 function clearLabels() {
@@ -57,14 +740,28 @@ function clearLabels() {
   labels = [];
   nodes = [];
 }
+function recorderReadings(company) {
+  const counts = new Map();
+  for (const channel of company.channels) {
+    const status = cams[channel][2];
+    counts.set(status, (counts.get(status) ?? 0) + 1);
+  }
+  return ['قطع', 'هشدار', 'نامشخص', 'سالم'].filter((status) => counts.has(status))
+    .map((status) => ({ status, count: counts.get(status) }));
+}
+function refreshRecorderMarkers() {
+  for (const [i, node] of nodes.entries()) {
+    node.readings = recorderReadings(companies[node.company]);
+    labels[i].dataset.recorderStatus = node.readings[0]?.status || 'نامشخص';
+  }
+  cardNode = null;
+}
 function showNodes() {
   clearLabels();
+  cardNode = null;
   nodes =
     active === null
-      ? companies.map((company, index) => ({
-          x: company.x, z: company.z, name: company.name,
-          sub: mapCount(company.channels.length, 'دوربین'), company: index,
-        }))
+      ? []
       : companies[active].channels.map((ci, k) => ({
           x: center.x + (k ? 0.24 : -0.24),
           z: center.z + (k ? 0.12 : -0.12),
@@ -82,6 +779,10 @@ function showNodes() {
       b.setAttribute('aria-label', n.name + '، ' + id(n.camera) + '، ' + t(cams[n.camera][2]));
     }
     if (n.camera !== undefined) b.dataset.status = cams[n.camera][2];
+    if (n.company !== undefined) {
+      b.classList.add('recorder-marker');
+      b.dataset.recorderStatus = n.readings[0]?.status || 'نامشخص';
+    }
     const sub = document.createElement('small');
     sub.textContent = n.sub;
     b.append(sub);
@@ -97,13 +798,8 @@ function showNodes() {
   });
   if (active === null) {
     details.textContent =
-      mapCount(nodes.length, 'رکوردر') +
-      '　 ·　 ' +
-      mapCount(
-        nodes.reduce((count, n) => count + companies[n.company].channels.length, 0),
-        'دوربین',
-      );
-    mapTitle.textContent = t('نقشهٔ رکوردرها');
+      mapCount(companies.length, 'رکوردر') + '　 ·　 ' + mapCount(cams.length, 'دوربین');
+    mapTitle.textContent = t('نقشهٔ سازه‌ها');
   } else {
     mapTitle.textContent = center.name + '　·　' + mapCount(center.channels.length, 'دوربین');
     select(center.channels[0]);
@@ -141,12 +837,12 @@ function select(i) {
     t(videoLabel(video)) +
     '</span>';
 }
-function enter(index) {
+function enter(index, site) {
+  if (mapEditor.editing) return;
   if (motion) return;
   overviewView = { x: pan.x, y: pan.y, scale: viewScale };
-  center = companies[index];
+  center = site ? { ...companies[index], x: site.x, z: site.z } : companies[index];
   active = index;
-  cityMap.disabled = true;
   queueCountyUpdate();
   transition(1);
 }
@@ -178,7 +874,6 @@ function advance(now) {
   if (progress === 1) {
     if (!motion.target) {
       active = null;
-      cityMap.disabled = !countyIndex.length;
       center = null;
       overviewView = null;
       constrainOverview();
@@ -216,13 +911,12 @@ function recenterMap() {
 }
 function resetMap() {
   active = null;
-  cityMap.disabled = !countyIndex.length;
-  cityMap.value = '';
   motion = null;
   center = null;
   zoom = 0;
   overviewView = null;
   scatterCache = null;
+  cardDismissed = false;
   back.hidden = true;
   back.disabled = false;
   recenterMap();
@@ -242,6 +936,7 @@ const hover = { x: 0, y: 0, targetX: 0, targetY: 0, strength: 0, inside: false }
 let fullGround = true,
   mesh = null;
 function trackHover(event) {
+  if (mapEditor.editing || siteTravel || siteScene) return;
   if (event.pointerType === 'touch' || drag || paused || motion || isCityScale()) return;
   const rect = map.getBoundingClientRect();
   hover.targetX = event.clientX - rect.left;
@@ -484,12 +1179,17 @@ function paintCountyLayer(layers, opacity) {
   ground.globalAlpha = opacity;
   ground.lineCap = 'round';
   ground.lineJoin = 'round';
-  for (const { visiblePaths, closed, color, width, strength = 1 } of layers) {
+  for (const { visiblePaths, closed, color, width, fill, strength = 1 } of layers) {
     tracePaths(visiblePaths, closed);
     ground.globalAlpha = opacity * strength;
-    ground.strokeStyle = color;
-    ground.lineWidth = width;
-    ground.stroke();
+    if (fill) {
+      ground.fillStyle = fill;
+      ground.fill();
+    } else {
+      ground.strokeStyle = color;
+      ground.lineWidth = width;
+      ground.stroke();
+    }
   }
   ground.restore();
 }
@@ -526,41 +1226,186 @@ function paintPlaces(places, opacity) {
   for (const {
     fa,
     en,
+    rank,
     screen: [left, top],
   } of places) {
     if (left < 27 || left > w - 27 || top < 20 || top > h - 38) continue;
+    if (isCityScale() && blockedCityLabel(left, top)) continue;
     if (occupied.some(([x, y]) => Math.abs(x - left) < 54 && Math.abs(y - top) < 18)) continue;
     occupied.push([left, top]);
     const text = english ? en : fa,
       raised = top - lift(left, top);
-    ground.font = (en === 'Tehran' ? '600 15px ' : '11px ') + mapFontFamily;
+    const featured = rank === 0 || cityScaleLabel(en);
+    ground.font = (featured ? '700 15px ' : '11px ') + mapFontFamily;
+    ground.fillStyle = isCityScale()
+      ? featured ? '#abcdd0' : '#8aaeb0'
+      : featured ? '#e5faf3' : '#b4d3d2';
     ground.strokeText(text, left, raised);
     ground.fillText(text, left, raised);
   }
 }
-function addMapAttribution() {
-  const legend = document.createElement('div'),
-    national = document.createElement('a'),
-    source = document.createElement('a');
-  const english = document.documentElement.lang === 'en';
-  legend.className = 'map-attribution';
-  const note = english
-    ? 'Drag to move · Scroll to zoom · Marker positions are schematic'
-    : 'کشیدن برای جابه‌جایی · اسکرول برای زوم · نشانگرها شماتیک‌اند';
-  legend.append(note, ' · ');
-  national.textContent = 'Natural Earth';
-  national.dir = 'ltr';
-  national.href = 'https://www.naturalearthdata.com/';
-  national.target = '_blank';
-  national.rel = 'noopener noreferrer';
-  source.textContent = '© OpenStreetMap contributors';
-  source.dir = 'ltr';
-  source.href = 'https://www.openstreetmap.org/copyright';
-  source.target = '_blank';
-  source.rel = 'noopener noreferrer';
-  legend.append(national, ' · ', source);
-  map.append(legend);
-  return legend;
+function blockedCityLabel(left, top) {
+  return (left < 105 && top < 90) || (left < 57 && top > h - 185) ||
+    (left > w - 37 && top < 57);
+}
+function cityBounds(unit, pad = 0) {
+  const west = mapOrigin.x + mapSkew * mapOrigin.z - (w / 2 + pan.x) / unit;
+  const north = mapOrigin.z - (h / 2 + pan.y) / unit;
+  return { west: west - pad / unit, east: west + (w + pad) / unit,
+    north: north - pad / unit, south: north + (h + pad) / unit };
+}
+function cityCenter() {
+  const bounds = cityBounds(mapUnit() * viewScale);
+  return [(bounds.west + bounds.east) / 2, (bounds.north + bounds.south) / 2];
+}
+function streetLayers(tiles, bounds, unit) {
+  return [
+    { kind: 'green', fill: '#14282b', closed: true, min: 5, max: 230, vertices: 3800 },
+    { kind: 'water', fill: '#173743', closed: true, min: 4, max: 150, vertices: 2700 },
+    { kind: 'waterways', color: '#244750', width: 0.8, min: 7, max: 290, vertices: 2800 },
+    { kind: 'local', color: '#263f48', width: 0.7, min: viewScale < 42 ? 0.9 : 0.55, max: 6200, vertices: 38000 },
+    { kind: 'secondary', color: '#34565f', width: 0.95, min: 0.5, max: 4300, vertices: 26000 },
+    { kind: 'major', color: '#4d737b', width: 1.2, min: 0.35, max: 4600, vertices: 28000 },
+  ].map(({ kind, min, max, vertices, ...style }) => ({
+    ...style, paths: selectCountyPaths(tiles, kind, bounds, unit, min, max, vertices),
+  }));
+}
+function fallbackCityLayers(counties, bounds, unit, scale) {
+  const layers = [
+    { kind: 'outline', show: scale < 32, min: 4, limit: 160, vertices: 2200, closed: true, color: '#385859', width: 0.8 },
+    { kind: 'local', show: scale >= 32, min: 10, limit: 170, vertices: 1400, color: '#233e47', width: 0.7 },
+    { kind: 'urban', show: scale >= 42, min: 3, limit: 440, vertices: 2900, color: '#233e47', width: 0.65 },
+    { kind: 'secondary', show: scale >= 13, min: scale < 32 ? 10 : 6, limit: 250, vertices: 2300, color: '#33525a', width: 0.9 },
+    { kind: 'primary', show: true, min: 5, limit: 400, vertices: 4000, color: '#496d74', width: 1.2 },
+  ];
+  return layers.filter(({ show }) => show).map(({ kind, min, limit, vertices, ...style }) => ({
+    ...style, paths: selectCountyPaths(counties, kind, bounds, unit, min, limit, vertices),
+  }));
+}
+function cityLabels(tiles, project, scale) {
+  const [middleX, middleZ] = cityCenter();
+  const distance = ({ east, south }) => Math.hypot(east + mapSkew * south - middleX, south - middleZ);
+  const places = tiles.length
+    ? tiles.flatMap(({ labels }) => labels).filter(({ fa, rank }) => rank < 2 ||
+        (!/^(ناحیه|منطقه)[0-9۰-۹٠-٩]+$/.test(mapNameKey(fa)) && scale >= (rank === 2 ? 40 : 86)))
+    : [...countyPlaces];
+  places.sort((first, second) => (first.rank ?? 0) - (second.rank ?? 0) || distance(first) - distance(second));
+  projectPlaces(places, project);
+  return places;
+}
+function paintCityGrid(project, unit, places) {
+  const step = [0.0025, 0.005, 0.01, 0.02, 0.04].find((value) => value * unit >= 26) ?? 0.08;
+  const [x, y] = project(0, 0);
+  const gap = step * unit;
+  ground.beginPath();
+  for (let column = x % gap; column < w; column += gap) {
+    ground.moveTo(column, 0);
+    ground.lineTo(column, h);
+  }
+  for (let row = y % gap; row < h; row += gap) {
+    ground.moveTo(0, row);
+    ground.lineTo(w, row);
+  }
+  ground.strokeStyle = '#142b33';
+  ground.lineWidth = 0.75;
+  ground.stroke();
+  const focus = places.find(({ rank, screen: [left, top] }) => (rank ?? 0) < 2 &&
+    left >= 0 && left <= w && top >= 0 && top <= h);
+  if (!focus) return;
+  const [left, top] = focus.screen;
+  ground.save();
+  ground.setLineDash([3, 5]);
+  ground.strokeStyle = '#42646b';
+  ground.beginPath();
+  for (const radius of [gap * 2, gap * 4, gap * 6]) {
+    ground.moveTo(left + radius, top);
+    ground.arc(left, top, radius, 0, tau);
+  }
+  ground.stroke();
+  ground.restore();
+}
+function mapCityControls(cityScale, unit) {
+  cityZoom.hidden = active !== null;
+  cityZoom.querySelector('[data-map-zoom="in"]').disabled = viewScale >= maximumMapScale;
+  for (const button of cityZoom.querySelectorAll('[data-map-zoom="out"],[data-map-zoom="reset"]'))
+    button.disabled = viewScale <= 1;
+  if (cityScale !== cityControlsVisible) {
+    cityControlsVisible = cityScale;
+    map.classList.toggle('city-operations', cityScale);
+    for (const control of [cityInset, cityNorth, cityDistance]) control.hidden = !cityScale;
+    if (!cityScale) {
+      recorderCard.hidden = true;
+      cardNode = null;
+      cardDismissed = false;
+    }
+  }
+  if (!cityScale) return;
+  const longitudeKm = 111.32 * Math.cos((32 - cityCenter()[1] * 8) * Math.PI / 180);
+  const pixelsPerKm = unit * 0.106 / longitudeKm;
+  const distance = [0.25, 0.5, 1, 2, 5, 10, 20].find((km) => km * pixelsPerKm >= 42) ?? 20;
+  cityDistance.querySelector('i').style.width = distance * pixelsPerKm + 'px';
+  cityDistance.querySelector('span').textContent =
+    new Intl.NumberFormat(language === 'en' ? 'en' : 'fa').format(distance < 1 ? distance * 1000 : distance) +
+    ' ' + t(distance < 1 ? 'متر' : 'کیلومتر');
+  const thumbnail = cityInset.querySelector('canvas');
+  const thumb = thumbnail.getContext('2d');
+  const locate = (east, south) => [72 + east * 44, 48 + south * 38];
+  thumb.clearRect(0, 0, thumbnail.width, thumbnail.height);
+  thumb.beginPath();
+  for (const coordinates of iranMap.country) {
+    for (let i = 0; i < coordinates.length; i += 2) {
+      const point = locate(coordinates[i], coordinates[i + 1]);
+      if (i) thumb.lineTo(...point);
+      else thumb.moveTo(...point);
+    }
+    thumb.closePath();
+  }
+  thumb.fillStyle = '#22474a';
+  thumb.strokeStyle = '#6ba9a5';
+  thumb.lineWidth = 1.35;
+  thumb.fill('evenodd');
+  thumb.stroke();
+  const [east, south] = cityCenter();
+  const [x, y] = locate(east - mapSkew * south, south);
+  thumb.beginPath();
+  thumb.arc(x, y, 4, 0, tau);
+  thumb.fillStyle = '#9cf6df';
+  thumb.fill();
+}
+function showCityRecorder(points) {
+  let best = null, priority = -1;
+  const states = ['سالم', 'نامشخص', 'هشدار', 'قطع'];
+  points.forEach(([x, y], i) => {
+    labels[i].hidden = x < 42 || x > w - 42 || y < 25 || y > h - 27;
+    if (labels[i].hidden) return;
+    const current = states.indexOf(nodes[i].readings[0]?.status);
+    if (current > priority) {
+      priority = current;
+      best = i;
+    }
+  });
+  if (cardDismissed || best === null) {
+    recorderCard.hidden = true;
+    cardNode = null;
+  } else if (cardNode !== best) {
+    const node = nodes[best];
+    cardNode = best;
+    recorderTitle.textContent = node.name;
+    recorderHealth.replaceChildren();
+    for (const { status, count } of node.readings) {
+      const reading = document.createElement('span');
+      reading.dataset.status = status;
+      reading.textContent = f(count) + ' ' + t(status);
+      recorderHealth.append(reading);
+    }
+    recorderCard.hidden = false;
+  }
+  labels.forEach((label, index) => label.classList.toggle('map-highlight', index === cardNode));
+}
+function cityScaleLabel(name) {
+  return isCityScale()
+    ? visibleCounties.some(({ en, urban }) => urban && en === name)
+    : name === 'Tehran';
 }
 // Keep each channel in the same place when the company is reopened.
 let scatterCache = null;
@@ -606,6 +1451,62 @@ function scatteredPositions(count) {
   scatterCache = { key, points };
   return points;
 }
+function projectOverviewMesh(project, originX, originZ, baseX, baseY, sx, sy, scale) {
+  const step = 0.12 / scale,
+    zStart = Math.floor((originZ - baseY / sy - 2 * step) / step) * step;
+  const zEnd = originZ + (h - baseY) / sy + 2 * step;
+  const xStart =
+    Math.floor((originX - baseX / sx - mapSkew * (zEnd - originZ) - 2 * step) / step) * step;
+  const xEnd = originX + (w - baseX) / sx - mapSkew * (zStart - originZ) + 2 * step;
+  const cols = Math.ceil((xEnd - xStart) / step) + 1,
+    rows = Math.ceil((zEnd - zStart) / step) + 1;
+  if (!mesh || mesh.cols !== cols || mesh.rows !== rows) {
+    mesh = {
+      cols,
+      rows,
+      x: new Float32Array(cols * rows),
+      y: new Float32Array(cols * rows),
+      offsetY: new Float32Array(cols * rows),
+    };
+  }
+  for (let r = 0; r < rows; r++)
+    for (let c = 0; c < cols; c++) {
+      const i = r * cols + c,
+        worldX = xStart + c * step,
+        worldZ = zStart + r * step;
+      [mesh.x[i], mesh.y[i]] = project(worldX, worldZ);
+    }
+}
+function paintOverviewMesh(geography) {
+  const { cols, rows, x, y, offsetY } = mesh;
+  for (let i = 0; i < y.length; i++) offsetY[i] = y[i] - lift(x[i], y[i]);
+  ground.lineWidth = 0.72;
+  for (const horizontal of [true, false]) {
+    ground.beginPath();
+    const lines = horizontal ? rows : cols,
+      count = horizontal ? cols : rows,
+      stride = horizontal ? 1 : cols;
+    for (let line = 0; line < lines; line++) {
+      let i = horizontal ? line * cols : line;
+      ground.moveTo(x[i], offsetY[i]);
+      for (let n = 1; n < count; n++) {
+        i += stride;
+        ground.lineTo(x[i], offsetY[i]);
+      }
+    }
+    ground.strokeStyle = horizontal
+      ? geography
+        ? '#1b4542'
+        : '#245650'
+      : geography
+        ? '#153736'
+        : '#193f3c';
+    ground.stroke();
+  }
+}
+function mapRelief(scale) {
+  return mapUnit() * Math.min(scale, 2) * Math.max(0, Math.min(1, (countyDetailScale - scale) / 3));
+}
 function draw(s) {
   if (!w) return;
   const phase = (s * tau) / 8,
@@ -615,7 +1516,7 @@ function draw(s) {
   const sx = mapUnit() * scale,
     sy = sx;
   const cityScale = isCityScale();
-  const relief = mapUnit() * Math.min(scale, 2) * Math.max(0, Math.min(1, (countyDetailScale - scale) / 3));
+  const relief = mapRelief(scale);
   const baseX = w * 0.5 + pan.x,
     baseY = h * 0.5 + pan.y;
   function project(x, z) {
@@ -634,8 +1535,10 @@ function draw(s) {
     capital[1] < h + sy * 0.04;
   const countyDetail = cityScale &&
     visibleCounties.some(({ id }) => countyCache.get(id)?.geometry);
+  const streetTiles = cityScale ? streetActive.map((id) => streetCache.get(id)?.geometry).filter(Boolean) : [];
+  const streetDetail = streetTiles.length > 0;
   const tehranReady = visibleCounties.some(({ en, id }) => en === 'Tehran' && countyCache.get(id)?.geometry);
-  const tehranDetail = !tehranReady && tehranVisible ? Math.max(0, Math.min(1, (scale - 8) / 12)) : 0;
+  const tehranDetail = !streetDetail && !tehranReady && tehranVisible ? Math.max(0, Math.min(1, (scale - 8) / 12)) : 0;
   // Keep the city projection flat and redraw its geometry only when the view changes.
   const tick = cityScale ? 0 : Math.floor(s * 12);
   const viewChanged = !previousGround ||
@@ -643,35 +1546,11 @@ function draw(s) {
     previousGround.baseY !== baseY ||
     previousGround.zoom !== zoom ||
     previousGround.scale !== scale;
+  if (viewChanged) mapCityControls(cityScale, sx);
   if (viewChanged || previousGround.tick !== tick) {
     const countyLayers = viewChanged ? [] : previousGround.countyLayers;
-    previousGround = { tick, baseX, baseY, zoom, scale, countyLayers };
-    // Cache the projected mesh. Hover only offsets already projected vertices.
-    const step = 0.12 / scale,
-      zStart = Math.floor((originZ - baseY / sy - 2 * step) / step) * step;
-    const zEnd = originZ + (h - baseY) / sy + 2 * step;
-    const xStart =
-      Math.floor((originX - baseX / sx - mapSkew * (zEnd - originZ) - 2 * step) / step) * step;
-    const xEnd = originX + (w - baseX) / sx - mapSkew * (zStart - originZ) + 2 * step;
-    const cols = Math.ceil((xEnd - xStart) / step) + 1,
-      rows = Math.ceil((zEnd - zStart) / step) + 1;
-    if (!mesh || mesh.cols !== cols || mesh.rows !== rows) {
-      mesh = {
-        cols,
-        rows,
-        x: new Float32Array(cols * rows),
-        y: new Float32Array(cols * rows),
-        offsetY: new Float32Array(cols * rows),
-      };
-    }
-    for (let r = 0; r < rows; r++)
-      for (let c = 0; c < cols; c++) {
-        const i = r * cols + c,
-          worldX = xStart + c * step,
-          worldZ = zStart + r * step;
-        mesh.x[i] = baseX + sx * (worldX - originX + mapSkew * (worldZ - originZ));
-        mesh.y[i] = baseY + sy * (worldZ - originZ) - (relief && relief * height(worldX, worldZ, phase));
-      }
+    previousGround = { tick, baseX, baseY, zoom, scale, countyLayers, places: [] };
+    if (!cityScale) projectOverviewMesh(project, originX, originZ, baseX, baseY, sx, sy, scale);
     if (geography) {
       const push = 1 + 2.6 * zoom;
       const projectGeography = (x, z) => {
@@ -680,39 +1559,16 @@ function draw(s) {
       };
       projectPaths(iranPaths, projectGeography);
       projectPlaces(iranPlaces, projectGeography);
-      if (cityScale) projectPlaces(countyPlaces, project);
-      if (countyDetail) {
-        const pad = relief * 0.08 + 36;
-        const west = originX + mapSkew * originZ - baseX / sx;
-        const north = originZ - baseY / sy;
-        const bounds = {
-          west: west - pad / sx,
-          east: west + (w + pad) / sx,
-          north: north - pad / sy,
-          south: north + (h + pad) / sy,
-        };
+      if (cityScale) previousGround.places = cityLabels(streetTiles, project, scale);
+      if (countyDetail || streetDetail) {
+        const bounds = cityBounds(sx, 36);
         if (viewChanged) {
           const counties = visibleCounties.map(({ id }) => countyCache.get(id)?.geometry).filter(Boolean);
-          if (scale < 32)
-            countyLayers.push({
-              paths: selectCountyPaths(counties, 'outline', bounds, sx, 4, 160, 2200),
-              closed: true, color: '#659b94', width: 0.9,
-            });
-          if (scale >= 32)
-            countyLayers.push({
-              paths: selectCountyPaths(counties, 'local', bounds, sx, 10, 170, 1400),
-              color: '#46817e', width: 0.7,
-            });
-          if (scale >= 13)
-            countyLayers.push({
-              paths: selectCountyPaths(counties, 'secondary', bounds, sx, scale < 32 ? 10 : 6, 250, 2300),
-              color: '#669f99', width: 0.85,
-            });
-          countyLayers.push({
-            paths: selectCountyPaths(counties, 'primary', bounds, sx, 5, 400, 4000), color: '#a5ded3', width: 1.3,
-          });
+          countyLayers.push(...(streetDetail
+            ? streetLayers(streetTiles, bounds, sx)
+            : fallbackCityLayers(counties, bounds, sx, scale)));
         }
-        projectPaths(countyLayers.map(({ paths }) => paths), project, bounds, 2);
+        projectPaths(countyLayers.map(({ paths }) => paths), project, bounds, streetDetail ? 0.6 : 2);
         for (const layer of countyLayers) layer.visiblePaths = layer.paths.filter(({ visible }) => visible);
       }
       if (tehranDetail) {
@@ -724,42 +1580,20 @@ function draw(s) {
     fullGround = true;
   }
   if (fullGround || hover.strength) {
-    ground.fillStyle = '#0a1e20';
+    ground.fillStyle = cityScale ? '#0a191e' : '#0a1e20';
     ground.fillRect(0, 0, w, h);
-    const { cols, rows, x, y, offsetY } = mesh;
-    for (let i = 0; i < y.length; i++) offsetY[i] = y[i] - lift(x[i], y[i]);
-    ground.lineWidth = 0.72;
-    for (const horizontal of [true, false]) {
-      ground.beginPath();
-      const lines = horizontal ? rows : cols,
-        count = horizontal ? cols : rows,
-        stride = horizontal ? 1 : cols;
-      for (let line = 0; line < lines; line++) {
-        let i = horizontal ? line * cols : line;
-        ground.moveTo(x[i], offsetY[i]);
-        for (let n = 1; n < count; n++) {
-          i += stride;
-          ground.lineTo(x[i], offsetY[i]);
-        }
-      }
-      ground.strokeStyle = horizontal
-        ? geography
-          ? '#1b4542'
-          : '#245650'
-        : geography
-          ? '#153736'
-          : '#193f3c';
-      ground.stroke();
-    }
-    if (geography) paintIran(geography, countyDetail ? Math.min(0.86, (scale - 5) / 5) : tehranDetail);
-    if (tehranDetail) paintTehran(geography * tehranDetail);
-    if (geography && countyDetail) paintCountyLayer(previousGround.countyLayers, geography);
-    if (geography) paintPlaces(cityScale ? countyPlaces : iranPlaces, geography * (1 - tehranDetail));
+    if (cityScale) paintCityGrid(project, sx, previousGround.places);
+    else paintOverviewMesh(geography);
+    if (geography && !streetDetail)
+      paintIran(cityScale ? geography * 0.39 : geography, countyDetail ? Math.min(0.9, (scale - 5) / 5) : tehranDetail);
+    if (tehranDetail) paintTehran(geography * tehranDetail * 0.65);
+    if (geography && (countyDetail || streetDetail)) paintCountyLayer(previousGround.countyLayers, geography);
+    if (geography) paintPlaces(cityScale ? previousGround.places : iranPlaces, geography * (1 - tehranDetail));
     fullGround = hover.strength > 0;
   }
   ink.clearRect(0, 0, w, h);
+  mapEditor.draw(project);
   const dense = nodes.length > 8;
-  if (mapLegend.hidden === Boolean(geography)) mapLegend.hidden = !geography;
   const locations = active !== null && nodes.length > 2 ? scatteredPositions(nodes.length) : null;
   const points = nodes.map((n, i) => {
     if (!locations) {
@@ -774,7 +1608,9 @@ function draw(s) {
   points.forEach((pt) => {
     pt[1] -= lift(pt[0], pt[1]);
   });
-  if (!dense) {
+  if (cityScale) showCityRecorder(points);
+  else labels.forEach((label) => { label.hidden = false; });
+  if (!dense && !cityScale) {
     ink.beginPath();
     points.forEach(([x, y], i) => (i ? ink.lineTo(x, y) : ink.moveTo(x, y)));
     if (points.length > 2) ink.closePath();
@@ -785,6 +1621,10 @@ function draw(s) {
     const n = nodes[i],
       label = labels[i],
       offset = dense ? 7 : 18;
+    if (cityScale) {
+      label.style.transform = 'translate3d(' + x.toFixed(2) + 'px,' + y.toFixed(2) + 'px,0) translate(-50%,-50%)';
+      return;
+    }
     const spread = active === null ? Math.max(0, 1 - scale / 12) : 0;
     const horizontal = ((i % 3) - (Math.min(nodes.length, 3) - 1) / 2) * Math.min(140, w / 3.5) * spread;
     const tx = x + horizontal + Math.sin(phase + i) * (dense ? 1.2 : 3),
@@ -809,35 +1649,66 @@ function draw(s) {
   });
 }
 
+function zoomMap(factor, pointerX = 0, pointerY = 0) {
+  if (motion || drag || !w || !h) return;
+  const maximum = active === null ? maximumMapScale : 4;
+  const nextScale = Math.max(1, Math.min(maximum, viewScale * factor));
+  if (nextScale === viewScale) return;
+  const ratio = nextScale / viewScale;
+  pan.x = pointerX + (pan.x - pointerX) * ratio;
+  pan.y = pointerY + (pan.y - pointerY) * ratio;
+  viewScale = nextScale;
+  if (isCityScale()) {
+    releaseHover();
+    hover.strength = 0;
+  } else if (active === null) {
+    }
+  constrainOverview();
+  needsDraw = true;
+  queueCountyUpdate();
+}
+function showIran() {
+  recenterMap();
+  map.focus({ preventScroll: true });
+}
+cityInset.onclick = showIran;
+cityZoom.addEventListener('click', (event) => {
+  const action = event.target.closest('button')?.dataset.mapZoom;
+  if (action === 'reset') showIran();
+  if (action === 'in') zoomMap(1.6);
+  if (action === 'out') {
+    zoomMap(1 / 1.6);
+  }
+});
+recorderCard.querySelector('.map-recorder-open').onclick = () => {
+  if (cardNode !== null) enter(nodes[cardNode].company);
+};
+recorderCard.querySelector('.map-recorder-close').onclick = () => {
+  const marker = labels[cardNode];
+  cardDismissed = true;
+  recorderCard.hidden = true;
+  needsDraw = true;
+  marker?.focus({ preventScroll: true });
+};
 map.addEventListener(
   'wheel',
   (event) => {
+    if (siteTravel || siteScene) return;
     if (event.ctrlKey || event.metaKey) return;
     event.preventDefault();
-    if (motion || drag || !event.deltaY || !w || !h) return;
+    if (!event.deltaY) return;
     const rect = map.getBoundingClientRect();
     const pointerX = event.clientX - rect.left - w * 0.5,
       pointerY = event.clientY - rect.top - h * 0.5;
     const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? h : 1;
     const delta = Math.max(-220, Math.min(220, event.deltaY * unit));
-    const maximum = active !== null ? 4 : 112;
-    const nextScale = Math.max(1, Math.min(maximum, viewScale * Math.exp(-delta * 0.0025)));
-    const ratio = nextScale / viewScale;
-    pan.x = pointerX + (pan.x - pointerX) * ratio;
-    pan.y = pointerY + (pan.y - pointerY) * ratio;
-    viewScale = nextScale;
-    if (isCityScale()) {
-      releaseHover();
-      hover.strength = 0;
-    }
-    constrainOverview();
-    needsDraw = true;
-    queueCountyUpdate();
+    zoomMap(Math.exp(-delta * 0.0025), pointerX, pointerY);
   },
   { passive: false },
 );
 map.addEventListener('pointerdown', (e) => {
-  if (e.button !== 0 || motion || e.target.closest('button,a')) return;
+  if (e.button !== 0 || motion || siteTravel || siteScene || e.target.closest('button,a,aside,form')) return;
+  if (mapEditor.place(e)) return;
   releaseHover();
   drag = { id: e.pointerId, x: e.clientX, y: e.clientY, px: pan.x, py: pan.y };
   if (map.hasPointerCapture(e.pointerId) || e.isTrusted) map.setPointerCapture(e.pointerId);
@@ -869,7 +1740,7 @@ function resize() {
     layer.height = h * d;
     layer.getContext('2d').setTransform(d, 0, 0, d, 0, 0);
   }
-  if (!motion) constrainOverview();
+  if (!motion && !siteTravel && !siteScene) constrainOverview();
   previousGround = null;
   draw(animationTime);
   queueCountyUpdate();
@@ -877,13 +1748,14 @@ function resize() {
 function frame(now) {
   const dt = last == null ? 0 : Math.min(0.1, (now - last) / 1000);
   last = now;
-  const animate = !paused && !isCityScale();
+  const animate = !paused && !siteTravel && !siteScene && !isCityScale();
   if (animate) {
     animationTime += dt;
     easeHover(dt);
   }
-  const moving = !!motion;
+  const moving = !!motion || !!siteTravel;
   advance(now);
+  advanceSite(now);
   if (!dashboard.hidden && (animate || moving || needsDraw)) {
     draw(animationTime);
     needsDraw = false;
@@ -1210,7 +2082,6 @@ const iranPaths = ['country', 'provinces', 'lakes', 'roads'].map((key) =>
 );
 const iranPlaces = iranMap.places.map(([fa, en, east, south]) => ({ fa, en, east, south })).reverse();
 const mapFontFamily = getComputedStyle(map).fontFamily;
-const mapLegend = addMapAttribution();
 const countyStatus = document.createElement('div');
 countyStatus.className = 'county-status';
 countyStatus.setAttribute('role', 'status');
@@ -1228,8 +2099,9 @@ requestAnimationFrame(frame);
 function queueCountyUpdate() {
   clearTimeout(countyTimer);
   if (!isCityScale() || !w || !h) {
-    if (visibleCounties.length) invalidateCountyLayer();
+    if (visibleCounties.length || streetActive.length) invalidateCountyLayer();
     visibleCounties = [];
+    streetActive = [];
     countyPlaces = [];
     countyStatus.hidden = true;
     return;
@@ -1238,8 +2110,9 @@ function queueCountyUpdate() {
 }
 function countyFocus(county) {
   const [west, north, east, south] = county.bounds;
-  const place = iranPlaces.find((p) => p.en === county.en && p.east >= west && p.east <= east &&
-    p.south >= north && p.south <= south);
+  const inside = (p) => p.east >= west && p.east <= east && p.south >= north && p.south <= south;
+  const place = streetIndex?.byName.get(mapNameKey(county.fa))?.find(inside) ??
+    iranPlaces.find((p) => p.en === county.en && inside(p));
   if (place) return [place.east, place.south];
   return county.focus ?? [(west + east) / 2, (north + south) / 2];
 }
@@ -1265,6 +2138,7 @@ function updateCountyViewport() {
     if ((entry.failedAt && Date.now() - entry.failedAt > 5000) ||
         (countyCache.size > 24 && !visibleIds.has(id) && !entry.pending)) countyCache.delete(id);
   }
+  updateStreetViewport();
   invalidateCountyLayer();
   requestVisibleCounties();
 }
@@ -1273,7 +2147,8 @@ function invalidateCountyLayer() {
   needsDraw = true;
 }
 function requestVisibleCounties() {
-  const toLoad = visibleCounties.filter(({ id }) => !countyCache.has(id));
+  const toLoad = streetActive.length && !streetActive.some((id) => streetCache.get(id)?.failedAt)
+    ? [] : visibleCounties.filter(({ id }) => !countyCache.has(id));
   for (const { id } of toLoad.slice(0, Math.max(0, 4 - countyRequests))) {
     const entry = { pending: true };
     countyCache.set(id, entry);
@@ -1284,6 +2159,7 @@ function requestVisibleCounties() {
         local: countyPaths(data.roads[0]),
         secondary: countyPaths(data.roads[1]),
         primary: countyPaths(data.roads[2]),
+        urban: countyPaths(data.urban ?? []),
       };
       if (visibleCounties.some((county) => county.id === id)) invalidateCountyLayer();
     }).catch(() => {
@@ -1294,15 +2170,102 @@ function requestVisibleCounties() {
       requestVisibleCounties();
     });
   }
-  const waiting = visibleCounties.some(({ id }) => countyCache.get(id)?.pending || !countyCache.has(id));
-  const unavailable = countyIndexFailed || visibleCounties.some(({ id }) => countyCache.get(id)?.failedAt);
-  const approximate = visibleCounties.some(({ id, approximate }) => approximate && String(id) === cityMap.value);
-  countyStatus.hidden = !isCityScale() || (!waiting && !unavailable && !approximate);
+  updateMapStatus();
+}
+function updateMapStatus() {
+  const hasStreets = streetActive.length > 0;
+  const waiting = hasStreets
+    ? streetActive.some((id) => streetCache.get(id)?.pending || !streetCache.has(id))
+    : visibleCounties.some(({ id }) => countyCache.get(id)?.pending || !countyCache.has(id));
+  const unavailable = hasStreets
+    ? streetActive.some((id) => streetCache.get(id)?.failedAt)
+    : countyIndexFailed || visibleCounties.some(({ id }) => countyCache.get(id)?.failedAt);
+  countyStatus.hidden = !isCityScale() || (!waiting && !unavailable);
   if (!countyStatus.hidden) {
     if (waiting) countyStatus.textContent = t('در حال بارگیری نقشه…');
-    else if (unavailable) countyStatus.textContent = t('بخشی از جزئیات نقشه بارگیری نشد.');
-    else countyStatus.textContent = t('مرز این شهرستان بر اساس دادهٔ قدیمی‌تر است.');
+    else countyStatus.textContent = t('بخشی از جزئیات نقشه بارگیری نشد.');
   }
+}
+function streetURL(record) {
+  if (record === 'index') return countyURL(4999);
+  const [x, z] = record.split('-').map(Number);
+  return countyURL(5000 + x * 64 + z);
+}
+function streetPlace([fa, en, east, south, rank]) {
+  return { fa: fa.replaceAll('ي', 'ی').replaceAll('ك', 'ک'), en, east: east / 100000, south: south / 100000, rank };
+}
+function mapNameKey(name) {
+  return name.replaceAll('ي', 'ی').replaceAll('ك', 'ک').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+}
+function loadStreetIndex() {
+  if (!countyRevision || !window.DecompressionStream || streetIndex || streetIndexRequest) return;
+  streetIndexRequest = api(streetURL('index')).then(({ cells, places }) => {
+    const mappedPlaces = places.map(streetPlace);
+    const byName = new Map();
+    for (const place of mappedPlaces) {
+      const key = mapNameKey(place.fa);
+      if (!byName.has(key)) byName.set(key, []);
+      byName.get(key).push(place);
+    }
+    streetIndex = { cells: new Set(cells), places: mappedPlaces, byName };
+    queueCountyUpdate();
+  }).catch(() => {
+    // The bundled county map stays usable if the street index is unavailable.
+  }).finally(() => { streetIndexRequest = null; });
+}
+function updateStreetViewport() {
+  if (!streetIndex || viewScale < streetDetailScale) {
+    streetActive = [];
+    return;
+  }
+  const bounds = cityBounds(mapUnit() * viewScale, 14);
+  const tile = (value) => Math.floor((value - streetOrigin) / streetCellSize);
+  const [middleX, middleZ] = cityCenter();
+  const entries = [];
+  for (let x = tile(bounds.west - mapSkew * bounds.south); x <= tile(bounds.east - mapSkew * bounds.north); x++)
+    for (let z = tile(bounds.north); z <= tile(bounds.south); z++) {
+      const id = x + '-' + z;
+      if (!streetIndex.cells.has(id)) continue;
+      const east = streetOrigin + (x + 0.5) * streetCellSize, south = streetOrigin + (z + 0.5) * streetCellSize;
+      entries.push({ id, distance: Math.hypot(east + mapSkew * south - middleX, south - middleZ) });
+    }
+  entries.sort((a, b) => a.distance - b.distance);
+  streetActive = entries.map(({ id }) => id);
+  for (const [id, entry] of [...streetCache]) {
+    if (streetActive.includes(id)) {
+      streetCache.delete(id);
+      if (!entry.failedAt || Date.now() - entry.failedAt < 5000) streetCache.set(id, entry);
+    } else if (streetCache.size > 40 && !entry.pending) {
+      streetCache.delete(id);
+    }
+  }
+  requestStreetTiles();
+}
+function requestStreetTiles() {
+  const missing = streetActive.filter((id) => !streetCache.has(id));
+  for (const id of missing.slice(0, Math.max(0, 4 - streetRequests))) {
+    const entry = { pending: true };
+    streetCache.set(id, entry);
+    streetRequests++;
+    api(streetURL(id)).then(async (packed) => {
+      const compressed = Uint8Array.from(atob(packed), (byte) => byte.charCodeAt(0));
+      const decoded = new Blob([compressed]).stream().pipeThrough(new DecompressionStream('gzip'));
+      const tile = await new Response(decoded).json();
+      const geometry = { labels: tile.labels.map(streetPlace) };
+      for (const key of ['green', 'water', 'waterways', 'local', 'secondary', 'major'])
+        geometry[key] = countyPaths(tile[key]);
+      entry.geometry = geometry;
+      if (streetActive.includes(id)) invalidateCountyLayer();
+    }).catch(() => {
+      entry.failedAt = Date.now();
+      if (streetActive.includes(id)) requestVisibleCounties();
+    }).finally(() => {
+      entry.pending = false;
+      streetRequests--;
+      requestStreetTiles();
+    });
+  }
+  updateMapStatus();
 }
 function countyURL(record) {
   const params = new URLSearchParams({ id: record });
@@ -1310,47 +2273,14 @@ function countyURL(record) {
   return 'counties?' + params;
 }
 async function loadCountyIndex() {
+  loadStreetIndex();
   try {
     countyIndex = await api(countyURL('index'));
-    const provinces = new Map();
-    for (const county of countyIndex) {
-      if (!provinces.has(county.province)) {
-        const group = document.createElement('optgroup');
-        group.label = county.province;
-        provinces.set(county.province, group);
-      }
-      const option = new Option(language === 'en' ? county.en : county.fa, county.id);
-      if (county.approximate) option.title = t('مرز این شهرستان بر اساس دادهٔ قدیمی‌تر است.');
-      provinces.get(county.province).append(option);
-    }
-    cityMap.append(...provinces.values());
-    cityMap.disabled = active !== null || !countyIndex.length;
   } catch {
     countyIndexFailed = true;
   }
   queueCountyUpdate();
 }
-
-cityMap.addEventListener('change', () => {
-  const county = countyIndex.find(({ id }) => String(id) === cityMap.value);
-  if (!county) {
-    recenterMap();
-    return;
-  }
-  const [west, north, east, south] = county.bounds;
-  const span = Math.max(0.022, Math.min(0.075, Math.max(east - west, south - north)));
-  const [x, z] = countyFocus(county);
-  viewScale = Math.max(countyDetailScale, Math.min(112, Math.min(w, h) * 0.9 / (mapUnit() * span)));
-  const unit = mapUnit() * viewScale;
-  pan.x = -unit * (x - mapOrigin.x + mapSkew * (z - mapOrigin.z));
-  pan.y = -unit * (z - mapOrigin.z);
-  constrainOverview();
-  releaseHover();
-  hover.strength = 0;
-  clearTimeout(countyTimer);
-  updateCountyViewport();
-});
-
 function iranGeography() {
   return {
     country: [

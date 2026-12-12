@@ -1,4 +1,4 @@
-"""Package live video for the wall without decoding it on the server."""
+"""Package live and recorded video for the wall without decoding it on the server."""
 
 from struct import unpack, unpack_from
 
@@ -16,6 +16,16 @@ COPY_OPTIONS = (
 )
 INIT, SYNC, DELTA = b"\x01", b"\x02", b"\x03"
 MAX_BOX = 4 * 1024 * 1024
+
+
+def replay_options(duration):
+    # Keep recorder timestamps and compressed frames. Only change the container.
+    return (
+        "-nostdin", "-loglevel", "error", "-f", "mpegts",
+        "-probesize", "2000000", "-analyzeduration", "5000000",
+        "-i", "pipe:0", "-map", "0:v:0", "-an", "-t", str(duration),
+        *COPY_OPTIONS, "pipe:1",
+    )
 
 
 def boxes(data):
