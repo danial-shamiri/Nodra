@@ -1,2 +1,6 @@
 pgserver==0.1.4
 psycopg[binary]==3.3.10
+pyotp==2.9.0
+qrcode==8.2
+colorama==0.4.6
+cryptography==51.0.1

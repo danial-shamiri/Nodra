@@ -1,0 +1,7 @@
+# Security controls and standards
+
+PyOTP produces a unique 160-bit Base32 seed and a standards-compatible provisioning URI. QR encoding happens inside Nodra. AES-256-GCM binds ciphertext to the user ID with a fresh 96-bit nonce. The service identity wraps random encryption keys with Windows DPAPI. The database holds digests of random 256-bit challenge tokens and ten single-use, random 80-bit recovery codes per batch. A stored accepted time-step counter rejects replay, including across simultaneous requests.
+
+The restricted session is checked server-side for phase, expiry and password binding. Same-origin request checks, secure LAN transport, HttpOnly cookies, rate limits, lockouts, database row locks and generation revocation protect the login flow. TOTP requires synchronized clocks and is susceptible to real-time phishing. Protect the client, database and Windows service identity. Administrative access to those systems is a trust boundary. Audit records are mutable by a database administrator; use restricted ACLs and external log collection for organizational retention controls.
+
+Standards and library references: [RFC 6238](https://www.rfc-editor.org/rfc/rfc6238), [RFC 4226](https://www.rfc-editor.org/rfc/rfc4226), [Google provisioning format](https://github.com/google/google-authenticator/wiki/Key-Uri-Format), [PyOTP](https://pyauth.github.io/pyotp/), [qrcode](https://pypi.org/project/qrcode/), [OWASP MFA guidance](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html).

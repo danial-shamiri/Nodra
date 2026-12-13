@@ -68,3 +68,7 @@ Run `python -B tests\verify.py` from the project root. The test uses a temporary
 ## Moving existing accounts
 
 Stop the app and PostgreSQL before copying the complete active database directory to a compatible Windows installation with the same PostgreSQL major version. Keep it outside Git. Under the new Windows user, run `python 01-server/postgres_local.py --bind` once and enter the PostgreSQL administrator credentials. This validates the login and stores it with Windows DPAPI. It does not reset either password. Recorder credentials protected by the old Windows profile may need re-entry.
+
+## Offline Google Authenticator
+
+Interactive sign-in requires MFA after installing this release. Review the [Windows rollout instructions](docs/MFA_INSTALLATION.md), [user guide](docs/MFA_USER_GUIDE.md), [administrator guide](docs/MFA_ADMIN_GUIDE.md), [recovery procedure](docs/MFA_RECOVERY.md) and [implementation report](docs/MFA_TEST_REPORT.md).

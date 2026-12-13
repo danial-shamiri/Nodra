@@ -13,6 +13,7 @@ const pages = [
   'مدیریت کاربران',
   'تغییر رمز عبور',
   'مدیریت پشتیبان‌گیری',
+  'مدیریت Google Authenticator',
 ];
 const routes = [
   'dashboard',
@@ -28,10 +29,11 @@ const routes = [
   'users',
   'password',
   'backups',
+  'mfa-admin',
 ];
 const roles = { superadmin: 'Superadmin', admin: 'Admin', operator: 'Operator', user: 'User' };
 const rolePages = {
-  superadmin: [0, 1, 2, 3, 4, 5, 9, 10, 6, 7, 12],
+  superadmin: [0, 1, 2, 3, 4, 5, 9, 10, 6, 7, 12, 13],
   admin: [0, 1, 2, 3, 4, 5, 9, 10, 6],
   operator: [0, 1, 2, 4],
   user: [0, 1, 2],
@@ -452,6 +454,33 @@ function accountPage() {
     '<div class="account-actions">' + action('تغییر رمز عبور', 'changePassword') +
       iconAction('خروج', 'logout', 'logout') + '</div>',
   );
+  if (session.mfa) {
+    const button = document.createElement('button');
+    button.className = 'secondary';
+    button.textContent = language === 'en' ? 'Replace recovery codes' : 'صدور کدهای بازیابی جدید';
+    contents.querySelector('.account-actions').append(button);
+    button.onclick = () => {
+      popup('Google Authenticator','<form>'+input('password','رمز فعلی','','password')+
+        input('code','Authenticator')+'<p class="feedback" role="status"></p><button class="primary">'+esc(button.textContent)+'</button></form>');
+      const fields = modal.querySelector('form');
+      fields.onsubmit = async event => {
+        event.preventDefault();
+        const submit = fields.querySelector('button');
+        submit.disabled = true;
+        try {
+          const result = await api('account/mfa/regenerate',Object.fromEntries(new FormData(fields)));
+          if (modal.open && fields.isConnected) {
+            const output = document.createElement('pre');
+            output.dir = 'ltr';
+            output.textContent = result.codes.join('\n');
+            fields.replaceWith(output);
+            modal.addEventListener('close',()=>output.remove(),{once:true});
+          }
+        } catch (error) { fields.querySelector('.feedback').textContent = error.message; }
+        finally { submit.disabled = false; }
+      };
+    };
+  }
 }
 function passwordPage() {
   const field = (name, label, autocomplete, minimum = '') => row(label,
@@ -768,6 +797,7 @@ function render() {
   if (page === 8) accountLink.setAttribute('aria-current', 'page');
   else accountLink.removeAttribute('aria-current');
   const backupsLink = $('#backup-nav');
+  $('#mfa-nav').hidden = !session.mfa || !canOpen(13);
   backupsLink.hidden = !canOpen(12);
   backupsLink.classList.toggle('current', page === 12);
   if (page === 12) backupsLink.setAttribute('aria-current', 'page');
@@ -842,7 +872,7 @@ function render() {
     '</div><div id="contents"></div>';
   [
     null, livePage, livePage, eventPage, casePage, devicePage, accessPage, logsPage,
-    accountPage, groupsPage, usersPage, passwordPage, backupsPage,
+    accountPage, groupsPage, usersPage, passwordPage, backupsPage, mfaAdminPage,
   ][page]();
 }
 const presets = [1, 4, 9, 16, 25];
@@ -2625,3 +2655,128 @@ setInterval(async () => {
   }
   needsDraw = true;
 }, 5000);
+
+async function mfaAdminPage() {
+  const box = document.createElement('section');
+  box.className = 'pane';
+  contents.replaceChildren(box);
+  try {
+    const data = await api('admin/mfa');
+    if (!box.isConnected) return;
+    const en = language === 'en';
+    const word = (fa, english) => en ? english : fa;
+    const active = data.users.filter(user=>user.enabled).length;
+    box.innerHTML = '<h2>Google Authenticator</h2><p></p><input type="search"><div class="mfa-users"></div><details><summary></summary><div></div></details>';
+    box.querySelector('p').textContent = word('حساب‌های فعال','Enrolled accounts') + ' ' + f(active) + ' / ' + f(data.users.length);
+    const now=Date.now()/1000;
+    const pending=data.users.filter(u=>['enroll','codes'].includes(u.phase)).length;
+    const locked=data.users.filter(u=>u.locked_until>now).length;
+    box.querySelector('p').append(' · '+f(Math.round(active*100/Math.max(1,data.users.length)))+'% · '+
+      word('فاقد ثبت','Unenrolled')+' '+f(data.users.length-active)+' · '+word('در حال ثبت','Pending')+' '+f(pending)+' · '+
+      word('قفل','Locked')+' '+f(locked)+' · '+word('چالش فعال','Active challenges')+' '+f(data.users.filter(u=>u.phase).length));
+    const search = box.querySelector('input');
+    search.placeholder = word('جستجوی کاربر','Search users');
+    const operations = [['reset',word('ثبت مجدد','Reset enrollment')],['revoke',word('لغو نشست‌ها','Revoke sessions')],['unlock',word('رفع قفل','Unlock')]];
+    const renderRows = () => {
+      box.querySelector('.mfa-users').innerHTML = table([word('کاربر','User'),word('نقش','Role'),word('وضعیت','Status'),word('کدهای باقی‌مانده','Codes left'),word('ثبت / آخرین ورود','Enrolled / last verified'),word('خطا','Failures'),word('آخرین بازنشانی','Last reset'),word('مدیریت','Manage')],
+        data.users.filter(u=>u.name.toLowerCase().includes(search.value.toLowerCase())).map(u=>[
+          esc(u.name),esc(u.role),u.locked_until>Date.now()/1000?word('قفل','Locked'):u.enabled?word('فعال','Active'):word('نیاز به ثبت','Enrollment required'),f(u.remaining),[u.enrolled_at,u.verified_at].map(v=>v?esc(new Date(v*1000).toLocaleString(en?"en":"fa")):"—").join(" / "),f(u.failures),esc(u.last_reset||"—"),
+          u.name===session.user.name?'—':operations.map(([key,title])=>'<button class="secondary" data-mfa="'+key+'" data-user="'+Number(u.id)+'">'+title+'</button>').join(' ')
+        ]));
+    };
+    search.oninput = renderRows;
+    renderRows();
+    box.querySelector('summary').textContent = word('رویدادهای احراز هویت','Authentication events');
+    box.querySelector('details div').innerHTML = table([word('زمان','Time'),word('رویداد','Event'),'IP'],data.events.map(e=>[esc(e.occurred),esc(e.event),esc(e.source)]));
+    mfaTools(box,data,word);
+    box.onclick = event=>{
+      const button = event.target.closest('[data-mfa]');
+      if (!button) return;
+      form('Google Authenticator',input('reason',word('دلیل','Reason'))+
+        input('password',word('رمز مدیر','Administrator password'),'','password')+
+        input('code',word('کد جدید Authenticator','Fresh Authenticator code')), 'تأیید',
+        d=>api('admin/mfa',{...d,id:Number(button.dataset.user),action:button.dataset.mfa}));
+    };
+  } catch (error) { box.textContent = t(error.message); }
+}
+function mfaTools(box, data, word) {
+  const panel = document.createElement('section');
+  box.append(panel);
+  const title = text => {
+    const h = document.createElement('h3');
+    h.textContent = text;
+    panel.append(h);
+  };
+  title(word('سیاست ورود', 'Sign-in policy'));
+  const line = document.createElement('p');
+  line.textContent = 'TOTP · SHA-1 · 6 digits · 30 s · ±1 · 10 × 80-bit · ' + data.sessionSeconds/3600 + ' h';
+  panel.append(line);
+  const labels = {
+    verify: word('مهلت ورود (ثانیه)','Sign-in timeout (s)'), enroll: word('مهلت ثبت (ثانیه)','Enrollment timeout (s)'),
+    codes: word('مهلت ذخیرهٔ کدها (ثانیه)','Recovery code confirmation (s)'), attempts: word('حداکثر تلاش','Attempt limit'),
+    lockout: word('زمان قفل (ثانیه)','Lock duration (s)'), retention: word('نگهداری گزارش (روز)','Audit retention (days)')
+  };
+  const button = (parent, text, click) => {
+    const btn = document.createElement('button');
+    btn.type = 'button'; btn.className = 'secondary'; btn.textContent = text; btn.onclick = click; parent.append(btn);
+    return btn;
+  };
+  button(panel,word('ویرایش سیاست','Edit policy'),()=>{
+    const fields = Object.keys(labels).map(k=>input(k,labels[k],String(data.policy[k]),'number')).join('');
+    form(word('سیاست ورود','Sign-in policy'),fields+input('reason',word('دلیل','Reason'))+
+      input('password',word('رمز مدیر','Administrator password'),'','password')+
+      input('code',word('کد جدید','Fresh Authenticator code')), 'تأیید',
+      values=>api('admin/mfa',{action:'policy',reason:values.reason,password:values.password,code:values.code,
+        policy:Object.fromEntries(Object.keys(labels).map(k=>[k,Number(values[k])]))}));
+    Object.keys(labels).forEach(k=>{
+      const el=modal.querySelector('[name="'+k+'"]'); [el.min,el.max]=data.limits[k];
+    });
+  });
+  const audit = box.querySelector('details div');
+  const filters = document.createElement('form');
+  filters.className = 'fields';
+  filters.innerHTML = input('user',word('کاربر','User'))+input('event',word('رویداد','Event'))+
+    input('source','IP')+input('correlation',word('شناسهٔ پیگیری','Correlation ID'))+
+    input('from',word('از تاریخ','From'),'','date')+input('to',word('تا تاریخ','To'),'','date');
+  filters.querySelectorAll('input').forEach(el=>el.required=false);
+  for (const [name, options] of [['hours',[['',word('بازهٔ سفارشی','Custom dates')],['24','24 h'],['168','7 d'],['720','30 d']]],
+    ['outcome',[['',word('همه','All outcomes')],['failure',word('خطا','Failure')],['success',word('موفق','Success')]]]]) {
+    const select=document.createElement('select'); select.name=name; select.setAttribute('aria-label',name);
+    options.forEach(([value,text])=>select.add(new Option(text,value))); filters.append(select);
+  }
+  audit.replaceChildren(filters);
+  const results=document.createElement('div'); audit.append(results);
+  let page=0, events=[], request=0;
+  function show(report) {
+    events=report.events;
+    results.innerHTML=table([word('رویداد','Event'),word('تعداد','Count')],report.counts.map(e=>[esc(e.event),f(e.total)]))+
+      table([word('زمان','Time'),word('کاربر','User'),word('رویداد','Event'),'IP','ID'],events.map(e=>[esc(e.occurred),esc(e.name||''),esc(e.event),esc(e.source),esc(e.correlation)]));
+  }
+  async function load(next) {
+    const current=++request;
+    const params=new URLSearchParams([...new FormData(filters)].filter(([,v])=>v)); params.set('page',next);
+    try {const response=await api('admin/mfa?'+params); if(request===current){page=next; show(response);}}
+    catch(error){if(request===current)results.textContent=t(error.message);}
+  }
+  filters.onsubmit=e=>{e.preventDefault();load(0);};
+  button(filters,word('جستجو','Search'),()=>load(0));
+  button(audit,word('قبلی','Previous'),()=>load(Math.max(0,page-1)));
+  button(audit,word('بعدی','Next'),()=>{if(events.length===50)load(page+1);});
+  button(audit,word('دانلود این صفحه (JSON)','Download page (JSON)'),()=>{
+    const url=URL.createObjectURL(new Blob([JSON.stringify(events,null,2)],{type:'application/json'}));
+    const a=document.createElement('a'); a.href=url; a.download='mfa-events.json'; a.click(); setTimeout(()=>URL.revokeObjectURL(url),1000);
+  });
+  show(data);
+  title(word('وضعیت سرویس','Service status'));
+  const health=document.createElement('p'); health.textContent='UTC '+data.utc+' · PyOTP '+data.totp+' · QR '+data.qr+
+    ' · '+word('فایل کلید','Keyring file')+' '+(data.keyring?'✓':'×'); panel.append(health);
+  button(panel,word('بررسی زمان ویندوز','Check Windows Time'),async()=>{
+    try {
+      const status=await api('admin/mfa?clock=1');
+      health.textContent=status.clock||word('وضعیت همگام‌سازی در دسترس نیست','Synchronization status unavailable');
+    } catch(error) {health.textContent=t(error.message);}
+  });
+  title(word('راهنمای بازیابی','Recovery help'));
+  const help=document.createElement('p'); help.textContent=word('برای گوشی گم‌شده از یک کد بازیابی استفاده کنید. اگر کدی باقی نمانده، مدیر دوم پس از احراز هویت سازمانی کاربر می‌تواند ثبت مجدد را الزامی کند.',
+    'Use a saved recovery code after losing a device. If no codes remain, a second administrator can require enrollment again after verifying the user’s identity.'); panel.append(help);
+}

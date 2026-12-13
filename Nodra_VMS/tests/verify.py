@@ -201,7 +201,7 @@ def verify(directory):
         worker = threading.Thread(target=server.serve_forever)
         worker.start()
 
-        def request(path, data=None, cookie="", request_origin=origin, if_none_match=None):
+        def raw_request(path, data=None, cookie="", request_origin=origin, if_none_match=None):
             if context:
                 trust = ssl.create_default_context(cafile=cert)
                 connection = http.client.HTTPSConnection("127.0.0.1", port, timeout=15, context=trust)
@@ -225,6 +225,32 @@ def verify(directory):
                 return response.status, dict(response.getheaders()), response.read()
             finally:
                 connection.close()
+
+        import pyotp
+        recovery_codes = {}
+        enrolled_keys = {}
+        def request(path, data=None, cookie="", request_origin=origin, if_none_match=None):
+            result = raw_request(path,data,cookie,request_origin,if_none_match)
+            if path not in ("/api/login","/api/password") or result[0] != 200:
+                return result
+            payload = json.loads(result[2])
+            if payload["phase"] == "password":
+                return result
+            restricted = result[1]["Set-Cookie"].split(";")[0]
+            assert raw_request("/api/state",cookie=restricted)[0] == 401
+            status = json.loads(raw_request("/api/mfa/status",cookie=restricted)[2])
+            if status["phase"] == "verify":
+                return raw_request("/api/mfa/recovery",{"code":recovery_codes[data["name"]].pop()},restricted)
+            assert status["key"] == json.loads(raw_request("/api/mfa/status",cookie=restricted)[2])["key"]
+            code = pyotp.TOTP(status["key"]).now()
+            confirmed = raw_request("/api/mfa/otp",{"code":code},restricted)
+            assert confirmed[0] == 200 and raw_request("/api/mfa/otp",{"code":code},restricted)[0] == 401
+            pending = confirmed[1]["Set-Cookie"].split(";")[0]
+            batch = json.loads(confirmed[2])["codes"]
+            assert len(set(batch)) == 10 and raw_request("/api/state",cookie=pending)[0] == 401
+            enrolled_keys[data.get("name","view")] = status["key"]
+            recovery_codes[data.get("name","view")] = batch
+            return raw_request("/api/mfa/acknowledge",{"stored":True},pending)
 
         try:
             status, headers, body = request("/")
@@ -380,9 +406,10 @@ def verify(directory):
             _, headers, _ = request("/api/login", {"name": "view", "password": viewer_password})
             viewer = headers["Set-Cookie"].split(";")[0]
             assert b"/login.js" in request("/", cookie=viewer)[2]
-            assert request("/api/state", cookie=viewer)[0] == 403
+            assert request("/api/state", cookie=viewer)[0] == 401
             assert request("/api/password", {"password": viewer_password}, viewer)[0] == 400
             new_password = secrets.token_urlsafe(24)
+            viewer_updated_password = new_password
             status, headers, _ = request("/api/password", {"password": new_password}, viewer)
             assert status == 200 and request("/api/state", cookie=viewer)[0] == 401
             viewer = headers["Set-Cookie"].split(";")[0]
@@ -539,6 +566,51 @@ def verify(directory):
             persisted = json.loads(request("/api/state", cookie=cookie)[2])
             assert [item["name"] for item in persisted["cases"]] == ["Recorded by operator"]
             assert not persisted["clips"]
+            from concurrent.futures import ThreadPoolExecutor
+            from mfa import otp_step
+            import base64 as b64
+            import mfa_keys
+            vector = b64.b32encode(b"12345678901234567890").decode()
+            assert otp_step(mfa_keys.encrypt(vector,999),"287082",59,999)==1
+            assert otp_step(mfa_keys.encrypt(vector,999),"287082",90,999) is None
+            assert otp_step(mfa_keys.encrypt(vector,999),"۲۸۷۰۸۲",60,999)==1
+            assert otp_step(mfa_keys.encrypt(vector,999),"287082",29,999)==1
+            leading = next((t,pyotp.TOTP(vector).at(t)) for t in range(120,10000,30)
+                           if pyotp.TOTP(vector).at(t).startswith("0"))
+            assert otp_step(mfa_keys.encrypt(vector,999),leading[1],leading[0],999)==leading[0]//30
+            assert request("/api/admin/mfa",cookie=administrator)[0] in (401,403)
+            users = json.loads(request("/api/admin/mfa",cookie=cookie)[2])["users"]
+            target = next(u for u in users if u["name"]=="view")
+            admin_code=pyotp.TOTP(enrolled_keys["legacy"]).at(int(time.time())+30)
+            authorization={"password":password,"code":admin_code,"reason":"Integration test","id":target["id"],"action":"reset"}
+            assert request("/api/admin/mfa",authorization,cookie)[0]==200
+            assert request("/api/admin/mfa",authorization,cookie)[0]==400
+            assert request("/api/state",cookie=administrator)[0]==401
+            result=raw_request("/api/login",{"name":"view","password":viewer_updated_password})
+            # Viewer and operator passwords are changed independently by earlier tests.
+            assert result[0]==200 and json.loads(result[2])["phase"]=="enroll"
+            def login_challenge():
+                response=raw_request("/api/login",login)
+                assert response[0]==200
+                return response[1]["Set-Cookie"].split(";")[0]
+            key=login_challenge()
+            single=recovery_codes["legacy"].pop()
+            with ThreadPoolExecutor(2) as executor:
+                statuses=list(executor.map(lambda _:raw_request("/api/mfa/recovery",{"code":single},key)[0],range(2)))
+            assert sorted(statuses)==[200,401]
+            key=login_challenge()
+            assert raw_request("/api/mfa/recovery",{"code":single},key)[0]==400
+            with db() as c:
+                c.execute("UPDATE user_mfa SET expires=0 WHERE challenge IS NOT NULL")
+            assert raw_request("/api/mfa/status",cookie=key)[0]==401
+            from security import clear_login_attempts
+            clear_login_attempts(("mfa","127.0.0.1"))
+            for attempt in range(4):
+                key=login_challenge()
+                response=raw_request("/api/mfa/otp",{"code":"invalid"},key)
+                assert response[0]==(429 if attempt==3 else 400)
+            assert raw_request("/api/login",login)[0]==400
+            clear_login_attempts("127.0.0.1")
             invalid = {"name": "legacy", "password": secrets.token_urlsafe(24)}
             for _ in range(10):
                 assert request("/api/login", invalid)[0] == 401

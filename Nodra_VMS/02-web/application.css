@@ -1991,3 +1991,10 @@ html[dir="ltr"] .map-recorder {
     bottom: 51px;
   }
 }
+
+#mfa-step { display: grid; gap: .65rem; }
+#mfa-step p { margin: 0; }
+#mfa-step img { display: block; max-width: 100%; height: auto; margin-inline: auto; }
+#mfa-step code { direction: ltr; unicode-bidi: isolate; overflow-wrap: anywhere; }
+#mfa-step div { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
+.mfa-users { overflow-x: auto; margin-block: .75rem; }

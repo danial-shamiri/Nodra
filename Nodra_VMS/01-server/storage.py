@@ -58,6 +58,18 @@ def import_legacy(c, path):
 with db() as c:
     c.execute("SELECT pg_advisory_xact_lock(19836127)")
     fresh = c.execute("SELECT to_regclass('public.users') AS t").fetchone()["t"] is None
+    if not fresh and c.execute("SELECT to_regclass('public.user_mfa') AS t").fetchone()["t"] is None:
+        from backups import run_backup
+        from datetime import datetime, timezone
+        from uuid import uuid4
+        stamp = datetime.now(timezone.utc)
+        name = "pre-mfa-" + uuid4().hex + ".dump"
+        folder = DATA / "backups"
+        record = {"id":name[:-5],"started":stamp.isoformat(),"kind":"local","user":"migration",
+                  "path":str(folder / name),"state":"running"}
+        run_backup(record,folder,name)
+        if record["state"] != "ready":
+            raise RuntimeError("Pre-MFA PostgreSQL backup failed. Migration was stopped.")
     c.execute((SERVER / "schema.sql").read_text(encoding="utf-8"))
     if fresh and (DATA / "vms.sqlite").exists():
         import_legacy(c, DATA / "vms.sqlite")

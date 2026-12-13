@@ -18,6 +18,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib import parse
 from zipfile import ZipFile
 
+import mfa
 import backups
 import health
 import live_mp4
@@ -275,13 +276,22 @@ class Web(BaseHTTPRequestHandler):
         with db() as c:
             user = self.user()
             if user:
-                account = c.execute("SELECT * FROM users WHERE name=%s", (user["name"],)).fetchone()
-                if not account or account["role"] != user["role"] or account["salt"] != user.get("credential"):
+                account = c.execute("SELECT u.*,m.generation FROM users u JOIN user_mfa m ON m.user_id=u.id AND m.secret IS NOT NULL WHERE u.name=%s", (user["name"],)).fetchone()
+                if not account or account["generation"] != user.get("mfa_generation") or account["role"] != user["role"] or account["salt"] != user.get("credential"):
                     revoke_session(self.session_key())
                     user = None
             pending = bool(
                 user and (account["must_change_password"] or user.get("must_change_password"))
             )
+            if not user and (route.startswith("/api/mfa/") or route in ("/api/session", "/api/password", "/api/logout")):
+                challenge = mfa.challenge(c, self.session_key())
+                if route == "/api/session" and challenge and not post:
+                    return self.reply({"user":None,"setup":False,"phase":challenge["phase"],"must_change_password":challenge["phase"]=="password"})
+                if route.startswith("/api/mfa/") or (post and challenge):
+                    action = route.rsplit("/",1)[-1]
+                    if post or action == "status":
+                        return mfa.process(self,c,challenge,"cancel" if action=="logout" else action,d)
+                    return self.reply({},405)
             if route == "/" and not post:
                 page = "index.html" if user and not pending else "login.html"
                 return self.page(page)
@@ -290,6 +300,7 @@ class Web(BaseHTTPRequestHandler):
                     {
                         "user": {key: user[key] for key in ("name", "role")} if user else None,
                         "must_change_password": pending,
+                        "mfa": bool(user and not pending),
                         "setup": LOCAL and not c.execute("SELECT 1 FROM users LIMIT 1").fetchone(),
                     }
                 )
@@ -331,6 +342,10 @@ class Web(BaseHTTPRequestHandler):
                 self.end_headers(policy)
                 self.wfile.write(data)
                 return
+            if route == "/api/account/mfa/regenerate" and post:
+                return mfa.regenerate(self,c,account,d)
+            if route == "/api/admin/mfa":
+                return mfa.administration(self,c,account,post,d,q)
             role = user["role"]
             if route == "/api/backups/folders" and post:
                 if role != "superadmin":
@@ -767,15 +782,8 @@ class Web(BaseHTTPRequestHandler):
                         (salt, hashpw(password, salt), PASSWORD_ROUNDS, row["id"], row["pw"]),
                     )
                     require(updated.rowcount == 1, "لطفاً دوباره وارد شوید.")
-            audit(connection, name, "ورود")
-            connection.commit()
             clear_login_attempts(address)
-            revoke_session(self.session_key())
-            account = {"name": name, "role": role}
-            if must_change:
-                account["must_change_password"] = True
-            key = create_session({**account, "credential": salt})
-            return self.reply(account, cookie=self.session_cookie(key, SESSION_SECONDS))
+            return mfa.begin(self,connection,name,salt,must_change)
         finally:
             password_slots.release()
 
@@ -806,8 +814,7 @@ class Web(BaseHTTPRequestHandler):
             audit(c, account["name"], "تغییر رمز اولیه")
             c.commit()
             revoke_user(account["name"])
-            key = create_session({"name": account["name"], "role": account["role"], "credential": salt})
-            return self.reply({"ok": True}, cookie=self.session_cookie(key, SESSION_SECONDS))
+            return mfa.begin(self,c,account["name"],salt)
         finally:
             password_slots.release()
 
@@ -833,7 +840,7 @@ class Web(BaseHTTPRequestHandler):
             c.commit()
             clear_login_attempts(attempt)
             revoke_user(account["name"])
-            key = create_session({"name": account["name"], "role": account["role"], "credential": salt})
+            key = create_session({"name": account["name"], "role": account["role"], "credential": salt, "mfa_generation": account["generation"]})
             return self.reply({"ok": True}, cookie=self.session_cookie(key, SESSION_SECONDS))
         finally:
             password_slots.release()
@@ -874,7 +881,7 @@ class Web(BaseHTTPRequestHandler):
             self.wfile.write(start)
             self.wfile.write(first[1:])
             # Initialization and first fragment validated. Relay the rest verbatim.
-            while chunk := ff.stdout.read1(65536):
+            while self.user() and (chunk := ff.stdout.read1(65536)):
                 self.wfile.write(chunk)
         finally:
             if timer:
@@ -974,7 +981,7 @@ class Web(BaseHTTPRequestHandler):
             self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=nodra")
             self.end_headers()
             self.wfile.write(first)
-            while chunk := ff.stdout.read1(16384):
+            while self.user() and (chunk := ff.stdout.read1(16384)):
                 self.wfile.write(chunk)
 
     def wall(self, channels, wall_id="", dense=False, prefer_mp4=False):
@@ -1110,7 +1117,7 @@ class Web(BaseHTTPRequestHandler):
             self.end_headers()
             for index, (key, channel, mode) in channels.items():
                 replace(index, key, channel, mode)
-            while True:
+            while self.user():
                 with condition:
                     condition.wait_for(lambda: bool(pending), timeout=1)
                     batch = [(key, frame) for key, frames in pending.items() for frame in frames]
