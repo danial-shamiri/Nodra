@@ -15,3 +15,8 @@
 !04-maps/
 !04-maps/Plans/
 !04-maps/Plans/backup.json
+!05-container-management/
+!05-container-management/*.sh
+!05-container-management/Nodra.cmd
+!05-container-management/Nodra.ps1
+!05-container-management/Manual.md

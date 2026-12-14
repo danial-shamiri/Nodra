@@ -2,8 +2,10 @@
 
 ## مدیریت چهار سرویس با یک فرمان
 
-در ویندوز [Nodra.cmd](./Nodra.cmd) را باز کنید. [Nodra.ps1](./Nodra.ps1) کنار آن باشد.
-در لینوکس و macOS با PowerShell 7 از `pwsh ./Nodra.ps1` استفاده کنید.
+[English manual](./05-container-management/Manual.md)
+
+در ویندوز [Nodra.cmd](./05-container-management/Nodra.cmd) را باز کنید. [Nodra.ps1](./05-container-management/Nodra.ps1) کنار آن باشد.
+در لینوکس و macOS با PowerShell 7 در پوشهٔ `05-container-management` از `pwsh ./Nodra.ps1` استفاده کنید.
 پیش‌نیاز: Docker با کانتینر لینوکسی و Compose دارای گزینهٔ `up --wait`.
 
 برای نصب تازه، پوشهٔ کامل پروژه را بگیرید و در آن اجرا کنید:
@@ -12,7 +14,7 @@
 git clone --filter=blob:none --sparse https://github.com/danial-shamiri/Nodra.git
 cd Nodra
 git sparse-checkout set Nodra_Plan_Designer
-cd Nodra_Plan_Designer
+cd Nodra_Plan_Designer/05-container-management
 .\Nodra.cmd install
 ```
 
@@ -33,7 +35,7 @@ cd Nodra_Plan_Designer
 | پارامتر | توضیح |
 |---|---|
 | `-Project` | نام نصب؛ پیش‌فرض `nodra-server`. برای هر نصب، همان نام را در همه فرمان‌ها تکرار کنید. |
-| `-SourcePath` | مسیر سورس کامل هنگام نصب؛ پیش‌فرض پوشهٔ اسکریپت |
+| `-SourcePath` | مسیر سورس کامل هنگام نصب؛ پیش‌فرض پوشهٔ والد اسکریپت |
 | `-WebPort` و `-SshPort` | پورت‌های محلی هنگام نصب؛ پیش‌فرض ۸۷۸۸ و ۲۲۲۲ |
 | `-SshPublicKey` | مسیر کلید عمومی OpenSSH هنگام نصب؛ بدون آن SSH در نصب جدید غیرفعال است. |
 | `-Service` | فیلتر لاگ: `all`، `plan-designer`، `db`، `snapshot-worker` یا `backup` |

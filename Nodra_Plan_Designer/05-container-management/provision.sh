@@ -19,13 +19,13 @@ fi
 umask 022
 mkdir -p "$project/04-maps/Plans"
 cd /src
-cp -R dist server "$project/"
+cp -R dist server 05-container-management "$project/"
 mkdir -p "$project/02-tools"
 cp 02-tools/*.cjs "$project/02-tools/"
 cp 04-maps/Plans/backup.json "$project/04-maps/Plans/"
 cp docker-start.sh compose.yaml package*.json "$project/"
 cd "$project"
-sed -i 's/\r$//' docker-start.sh server/*.sh
+sed -i 's/\r$//' docker-start.sh server/*.sh 05-container-management/*.sh
 chown -R d.shamiri:d.shamiri /workspace/Nodra
 runuser -u d.shamiri -- npm ci --omit=dev --no-audit --no-fund
 touch /workspace/.ready

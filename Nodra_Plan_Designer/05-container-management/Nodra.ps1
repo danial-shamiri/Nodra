@@ -7,13 +7,14 @@ param(
  [ValidateRange(1,65535)][int]$WebPort=8788,
  [ValidateRange(1,65535)][int]$SshPort=2222,
  [string]$SshPublicKey,
- [string]$SourcePath=$PSScriptRoot,
+ [string]$SourcePath,
  [ValidateSet('all','db','plan-designer','snapshot-worker','backup')][string]$Service='all',
  [ValidateRange(1,10000)][int]$Tail=80,
  [switch]$Follow,
  [ValidateRange(15,1800)][int]$Timeout=180
 )
 $ErrorActionPreference='Stop'
+if(!$SourcePath){$SourcePath=Split-Path -Parent $PSScriptRoot}
 $Project=$Project.ToLowerInvariant()
 $prefix=if($Project -eq 'nodra-server'){'nodra_plan_designer'}else{"nodra_$Project"}
 $workspace=$prefix+'_workspace'
@@ -60,7 +61,7 @@ function Install-Stack {
  if($WebPort -eq $SshPort){throw 'Choose different web and SSH ports.'}
  if((Find-Services).Count){throw 'This project already exists. Use start or a different -Project.'}
  $source=(Resolve-Path -LiteralPath $SourcePath).Path
- foreach($file in 'Dockerfile','compose.yaml','server/provision.sh','server/provision-db.sh','server/schema.sql','package-lock.json','04-maps/Plans/backup.json'){
+ foreach($file in 'Dockerfile','compose.yaml','05-container-management/provision.sh','05-container-management/provision-db.sh','server/schema.sql','package-lock.json','04-maps/Plans/backup.json'){
   if(!(Test-Path -LiteralPath (Join-Path $source $file) -PathType Leaf)){throw "Missing $file. Use a complete Plan Designer checkout with -SourcePath."}
  }
  if($SshPublicKey){
@@ -76,7 +77,7 @@ function Install-Stack {
  DockerCall volume create --label "nodra.project=$Project" --label "nodra.web=$WebPort" --label "nodra.ssh=$SshPort" $workspace
  DockerCall volume create $keys
  DockerCall volume create $backups
- $helper=DockerCall create -v "${workspace}:/workspace" -v "${keys}:/keys" -v "${backups}:/backups" $image sh -c 'tr -d \\015 < /src/server/provision.sh | sh -e'
+ $helper=DockerCall create -v "${workspace}:/workspace" -v "${keys}:/keys" -v "${backups}:/backups" $image sh -c 'tr -d \\015 < /src/05-container-management/provision.sh | sh -e'
  try{
   if($SshPublicKey){DockerCall cp $public "${helper}:/input.pub"}
   DockerCall start -a $helper
@@ -107,7 +108,7 @@ function Start-Stack {
  $spec | docker compose -p $Project -f - up -d --wait --wait-timeout $Timeout db
  if($LASTEXITCODE){throw 'Database did not start.'}
  $db=(Find-Services)['db']
- DockerCall run --rm -v "${workspace}:/workspace:ro" $image cat "$folder/server/provision-db.sh" | docker exec -i -u root $db.Id sh -c 'tr -d \\015 | sh -e'
+ DockerCall run --rm -v "${workspace}:/workspace:ro" $image cat "$folder/05-container-management/provision-db.sh" | docker exec -i -u root $db.Id sh -c 'tr -d \\015 | sh -e'
  if($LASTEXITCODE){throw 'Database initialization failed.'}
  $spec | docker compose -p $Project -f - up -d --wait --wait-timeout $Timeout
  if($LASTEXITCODE){throw 'Startup failed. Check status and logs.'}
