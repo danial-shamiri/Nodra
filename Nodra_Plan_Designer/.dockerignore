@@ -1,3 +1,17 @@
 **
 !Dockerfile
 !docker-start.sh
+!compose.yaml
+!package.json
+!package-lock.json
+!dist/
+!dist/**
+!server/
+!server/*.cjs
+!server/*.sql
+!server/*.sh
+!02-tools/
+!02-tools/*.cjs
+!04-maps/
+!04-maps/Plans/
+!04-maps/Plans/backup.json

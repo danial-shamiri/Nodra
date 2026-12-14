@@ -1,1 +1,4 @@
 03-launchers/Start.sh text eol=lf
+*.sh text eol=lf
+*.cmd text eol=crlf
+*.ps1 text eol=lf

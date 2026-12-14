@@ -1,6 +1,6 @@
 name: nodra-server
 x-runtime: &runtime
-  image: nodra-plan-designer:pg
+  image: ${NODRA_IMAGE:-nodra-plan-designer:pg}
   working_dir: /workspace/Nodra/Nodra_Plan_Designer
   volumes:
     - workspace:/workspace
@@ -34,10 +34,6 @@ services:
     ports:
       - "127.0.0.1:${NODRA_WEB_PORT:-8788}:8786"
       - "127.0.0.1:${NODRA_SSH_PORT:-2222}:22"
-    networks:
-      default:
-      project-lan:
-        ipv4_address: ${NODRA_IP:-172.30.50.101}
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8786/api/health').then(r=>process.exit(r.ok?0:1))"]
       interval: 6s
@@ -65,19 +61,15 @@ services:
     depends_on:
       plan-designer: {condition: service_healthy}
     restart: unless-stopped
-networks:
-  project-lan:
-    name: nodra-project-lan
-    external: true
 volumes:
   workspace:
     external: true
-    name: nodra_plan_designer_workspace
+    name: ${NODRA_PREFIX:-nodra_plan_designer}_workspace
   keys:
     external: true
-    name: nodra_plan_designer_keys
+    name: ${NODRA_PREFIX:-nodra_plan_designer}_keys
   postgres_data:
-    name: nodra_plan_designer_postgres_data
+    name: ${NODRA_PREFIX:-nodra_plan_designer}_postgres_data
   database_backups:
     external: true
-    name: nodra_plan_designer_database_backups
+    name: ${NODRA_PREFIX:-nodra_plan_designer}_database_backups

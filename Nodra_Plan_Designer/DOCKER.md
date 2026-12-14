@@ -1,5 +1,7 @@
 # Nodra Plan Designer — PostgreSQL deployment
 
+For a new installation use [the manager](README.md) from the full source tree. It creates isolated volumes and uses Compose DNS without a fixed subnet. SSH is opt-in on new installations. The following details describe the original deployment only.
+
 The running Compose project is named nodra-server. The only live source tree is
 /workspace/Nodra/Nodra_Plan_Designer on the external volume nodra_plan_designer_workspace.
 Use SSH on 127.0.0.1:2222 as d.shamiri. The web endpoint is http://127.0.0.1:8788/.
@@ -13,7 +15,7 @@ Run these PowerShell commands from Windows. The first command works even when th
     docker compose -p nodra-server ls
     docker exec -u d.shamiri -w /workspace/Nodra/Nodra_Plan_Designer nodra-server-plan-designer-1 git status --short
 
-The Compose definition in the volume is authoritative. Do not start the older Windows checkout or the retired container on the same ports. Preserve all four named volumes. The existing network nodra-project-lan reserves 172.30.50.101. Use the Dockerfile in this checkout to rebuild the image tag nodra-plan-designer:pg. If dependencies change, install with npm ci from the checkout as the workspace owner before restarting the services.
+Prefer Nodra.cmd start and stop to keep existing container settings. Recreating via Compose uses automatic networking instead of the original fixed LAN IP. Preserve all four volumes and the keys. Use the Dockerfile in this checkout to rebuild the image tag nodra-plan-designer:pg. If dependencies change, install with npm ci from the checkout as the workspace owner before restarting the services.
 
 ## Data and authentication
 
