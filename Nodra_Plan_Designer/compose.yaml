@@ -1,0 +1,29 @@
+services:
+  plan-designer:
+    build: .
+    ports:
+      - "127.0.0.1:8788:8786"
+      - "127.0.0.1:2222:22"
+    environment:
+      NODRA_SSH_USER: ${NODRA_SSH_USER:-d.shamiri}
+    secrets:
+      - ssh_password
+    volumes:
+      - workspace:/workspace
+    networks:
+      project-lan:
+        ipv4_address: 172.30.50.101
+    restart: unless-stopped
+    init: true
+
+networks:
+  project-lan:
+    name: nodra-project-lan
+    external: true
+
+volumes:
+  workspace:
+
+secrets:
+  ssh_password:
+    file: ${NODRA_SSH_PASSWORD_FILE:-./ssh-password.txt}
