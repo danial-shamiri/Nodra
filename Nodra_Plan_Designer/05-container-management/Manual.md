@@ -3,15 +3,13 @@
 ## 1. Start here
 
 Run the manager on the computer that controls Docker. Open a terminal in
-`05-container-management`. On Windows, double-click **Nodra.cmd** for the menu
-or run the commands below in PowerShell. On Linux or macOS, install PowerShell 7
-and replace `.\Nodra.cmd` with `pwsh ./Nodra.ps1`.
+`05-container-management`. Use PowerShell 7 on the Docker host. Run `pwsh ./Nodra.ps1` for the menu.
 
 For an existing installation, check the project first:
 
 ```powershell
-.\Nodra.cmd status
-.\Nodra.cmd start
+pwsh ./Nodra.ps1 status
+pwsh ./Nodra.ps1 start
 ```
 
 Open the web address printed by status (normally http://127.0.0.1:8788/).
@@ -26,10 +24,10 @@ running services online.
    the first build and dependency installation.
 2. Obtain the complete Nodra_Plan_Designer directory, including hidden files.
    Keep this folder beside Dockerfile, compose.yaml, server and dist.
-   Nodra.cmd calls Nodra.ps1; Docker runs provision.sh and provision-db.sh
+   Docker runs provision.sh and provision-db.sh
    internally. Do not launch the shell scripts manually.
-3. Run `.\Nodra.cmd install` once. Wait for the services to become healthy.
-4. Open the displayed address and create the first administrator account.
+3. Run `pwsh ./Nodra.ps1 install` once. Wait for the services to become healthy.
+4. Sign in with the supplied initial credentials on a fresh installation. Set a password of at least 8 characters to continue. Existing databases retain their accounts.
 
 Installation creates an independent database. Copying the manager or installing
 on a second machine does not transfer existing plans, users or camera data.
@@ -38,8 +36,8 @@ Use start for an installed system. It does not deploy source changes.
 For a separate instance with SSH, choose unused ports and supply a public key:
 
 ```powershell
-.\Nodra.cmd install -Project studio -WebPort 8890 -SshPort 2225 -SshPublicKey "$HOME\.ssh\id_ed25519.pub"
-.\Nodra.cmd status -Project studio
+pwsh ./Nodra.ps1 install -Project studio -WebPort 8890 -SshPort 2225 -SshPublicKey "$HOME/.ssh/id_ed25519.pub"
+pwsh ./Nodra.ps1 status -Project studio
 ssh -p 2225 d.shamiri@127.0.0.1
 ```
 
@@ -78,10 +76,10 @@ Run without arguments or use `menu` for interactive mode. Use `help` for syntax.
 ## 5. Diagnostics and backups
 
 ```powershell
-.\Nodra.cmd logs -Service plan-designer -Tail 50
-.\Nodra.cmd logs -Service snapshot-worker -Follow
-.\Nodra.cmd backup
-.\Nodra.cmd logs -Service backup -Tail 20
+pwsh ./Nodra.ps1 logs -Service plan-designer -Tail 50
+pwsh ./Nodra.ps1 logs -Service snapshot-worker -Follow
+pwsh ./Nodra.ps1 backup
+pwsh ./Nodra.ps1 logs -Service backup -Tail 20
 ```
 
 The db service runs PostgreSQL, plan-designer serves the website and API,

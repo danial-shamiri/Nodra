@@ -101,6 +101,7 @@ async function initialize(){
   await client.query('SELECT pg_advisory_xact_lock(4808788)');
   if(!(await client.query("SELECT to_regclass('public.plans') AS existing")).rows[0].existing){
    await client.query(fs.readFileSync(__dirname+'/schema.sql','utf8'));
+   await require('./auth.cjs').provisionAdmin(client);
    const backup=JSON.parse(fs.readFileSync(__dirname+'/../04-maps/Plans/backup.json','utf8'));
    for(const [key,document] of Object.entries(backup.plans))await savePlan(client,null,()=>true,{key,document,version:0});
   }

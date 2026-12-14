@@ -8,9 +8,10 @@ async function dispatch(client,request,response,route,body){
   await client.query('SELECT 1 FROM plans LIMIT 1');
   return {ok:true};
  }
- if(!get&&(route==='setup'||route==='login'))return login(client,body,response,route==='setup');
+ if(route==='setup')check(false,404,'مسیر پیدا نشد.');
+ if(!get&&route==='login')return login(client,body,response);
  const user=await current(client,request);
- if(!user&&get&&route==='session')return {setup:!(await client.query('SELECT 1 FROM users LIMIT 1')).rowCount};
+ if(!user&&get&&route==='session')return {user:null};
  check(user,401,'برای ادامه دوباره وارد شوید.');
  const can=await permissions(client,user.id);
  if(get&&route==='session'){

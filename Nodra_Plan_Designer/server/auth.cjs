@@ -2,33 +2,45 @@ const crypto=require('node:crypto');
 const scrypt=require('node:util').promisify(crypto.scrypt);
 const {name,check,allow,audit}=require('./db.cjs');
 const hash=value=>crypto.createHash('sha256').update(value).digest('hex');
-async function passwordHash(value,salt=crypto.randomBytes(16).toString('hex')){
- check(typeof value==='string'&&value.length>=10&&value.length<=256,400,'رمز عبور باید ۱۰ تا ۲۵۶ نویسه باشد.');
+const initialHash='6decc7973ce22a1da47b6c27a2cf4605:6faa8e2ce82b5f41cfc97c49468bc03ec13c1ea88cb6331e0d1774ac4af8107bb600b3d4331f67be6c861e09c9ee569fcacf838b026306e48a828d5df7d32d0f';
+async function passwordHash(value,salt=crypto.randomBytes(16).toString('hex'),verify=false){
+ check(typeof value==='string'&&value.length>=(verify?1:8)&&value.length<=256,400,'رمز عبور باید ۸ تا ۲۵۶ نویسه باشد.');
  const result=await scrypt(value,salt,64,{N:32768,maxmem:67108864});
  return salt+':'+result.toString('hex');
 }
 const attempts=new Map();
-async function login(client,body,response,setup){
+async function provisionAdmin(client,body){
+ await client.query('LOCK TABLE users IN SHARE ROW EXCLUSIVE MODE');
+ if((await client.query('SELECT 1 FROM users LIMIT 1')).rowCount)return false;
+ const username=body?name(body.username):"admin";
+ const role=(await client.query("SELECT id FROM roles WHERE name='مدیر کل' AND builtin")).rows[0];
+ check(role,500);
+ const digest=body?await passwordHash(body.password):initialHash;
+ const user=(await client.query('INSERT INTO users(username,display_name,password_hash) VALUES($1,$1,$2) RETURNING id',[username,digest])).rows[0];
+ await client.query('INSERT INTO user_roles(user_id,role_id) VALUES($1,$2)',[user.id,role.id]);
+ await audit(client,user.id,'admin.create');
+ return true;
+}
+async function login(client,body,response){
  const username=name(body.username);
- let user;
- if(setup){
-  await client.query('LOCK TABLE users IN EXCLUSIVE MODE');
-  check(!(await client.query('SELECT 1 FROM users LIMIT 1')).rowCount,409,'مدیر قبلاً ساخته شده است.');
-  user=(await client.query('INSERT INTO users(username,display_name,password_hash) VALUES($1,$1,$2) RETURNING id',[username,await passwordHash(body.password)])).rows[0];
-  await client.query(`INSERT INTO user_roles(user_id,role_id) SELECT $1,id FROM roles WHERE name='مدیر کل'`,[user.id]);
- }else{
-  const key=username.toLowerCase();
-  const recent=(attempts.get(key)||[]).filter(time=>time>Date.now()-300000);
-  check(recent.length<10,429,'تعداد تلاش‌ها زیاد است. پنج دقیقه صبر کنید.');
-  attempts.set(key,[...recent,Date.now()]);
-  user=(await client.query(`SELECT id,password_hash FROM users WHERE enabled AND lower(username)=lower($1)`,[username])).rows[0];
-  const digest=await passwordHash(body.password,user?.password_hash.split(':')[0]);
-  check(user&&crypto.timingSafeEqual(Buffer.from(user.password_hash),Buffer.from(digest)),401,'نام کاربری یا رمز اشتباه است.');
-  attempts.delete(key);
+ const key=username.toLowerCase();
+ const recent=(attempts.get(key)||[]).filter(time=>time>Date.now()-300000);
+ check(recent.length<10,429,'تعداد تلاش‌ها زیاد است. پنج دقیقه صبر کنید.');
+ attempts.set(key,[...recent,Date.now()]);
+ const user=(await client.query(`SELECT id,password_hash FROM users WHERE enabled AND lower(username)=lower($1)`,[username])).rows[0];
+ const digest=await passwordHash(body.password,user?.password_hash.split(':')[0],true);
+ check(user&&crypto.timingSafeEqual(Buffer.from(user.password_hash),Buffer.from(digest)),401,'نام کاربری یا رمز اشتباه است.');
+ attempts.delete(key);
+ if(user.password_hash===initialHash){
+  if(body.newPassword===undefined)return {changeRequired:true};
+  const replacement=await passwordHash(body.newPassword);
+  const changed=await client.query('UPDATE users SET password_hash=$1 WHERE id=$2 AND password_hash=$3 AND enabled',[replacement,user.id,initialHash]);
+  check(changed.rowCount===1,409,'رمز اولیه دیگر معتبر نیست.');
+  await audit(client,user.id,'password.change');
  }
  const token=crypto.randomBytes(32).toString('hex');
  await client.query("INSERT INTO user_sessions(token_hash,user_id,expires_at) VALUES($1,$2,now()+interval '12 hours')",[hash(token),user.id]);
- await audit(client,user.id,setup?'admin.create':'login');
+ await audit(client,user.id,'login');
  response.setHeader('Set-Cookie',`nodra=${token}; Path=/; HttpOnly; SameSite=Strict`);
  return {ok:true};
 }
@@ -99,4 +111,4 @@ async function updateDirectory(client,user,body){
  await audit(client,user,'admin.'+kind,id||body.targetId||body.user||body.username||body.name);
  return {ok:true};
 }
-module.exports={login,current,directory,updateDirectory};
+module.exports={login,provisionAdmin,current,directory,updateDirectory};

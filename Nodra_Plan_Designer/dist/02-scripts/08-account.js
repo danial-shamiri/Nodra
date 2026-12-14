@@ -62,18 +62,29 @@ async function start(){
   document.body.replaceChildren();
   const shell=node('main',null,'entry'),form=node('form',null,'portal');
   const logo=node('img');
-  logo.src='/03-images/nodra-logo.png';
-  logo.alt='Nodra';
-  form.append(logo,node('h1',session.setup?'ساخت حساب مدیر کل':'ورود به پلن دیزاینر'),node('p',session.setup?'اولین حساب، مدیریت کاربران و دسترسی‌ها را در اختیار دارد.':'برای دسترسی به پلان‌ها وارد شوید.'));
+  logo.src='/03-images/nodra-plan-designer-logo.png';
+  logo.alt='Nodra Plan Designer';
+  form.append(logo,node('h1','ورود به پلن دیزاینر'),node('p','برای دسترسی به پلان‌ها وارد شوید.'));
   field(form,'نام کاربری','username','','text',true).autocomplete='username';
   const pass=field(form,'رمز عبور','password','','password',true);
-  pass.minLength=10;
-  pass.placeholder='حداقل ۱۰ نویسه';
-  if(session.setup)field(form,'تکرار رمز عبور','repeat','','password',true);
-  else pass.autocomplete='current-password';
-  submit(form,session.setup?'ساخت حساب و ورود':'ورود',async values=>{
-   if(session.setup&&values.repeat!==values.password)throw Error('تکرار رمز یکسان نیست.');
-   await api(session.setup?'setup':'login',values);
+  pass.autocomplete='current-password';
+  submit(form,'ورود',async values=>{
+   const result=await api('login',values);
+   if(result.changeRequired){
+    form.replaceChildren(logo,node('h1','تغییر رمز اولیه'),node('p','برای ورود، رمز جدیدی با حداقل ۸ نویسه انتخاب کنید.'));
+    const next=field(form,'رمز جدید','newPassword','','password',true);
+    next.minLength=8;
+    next.maxLength=256;
+    field(form,'تکرار رمز جدید','repeat','','password',true);
+    submit(form,'ذخیره و ورود',async change=>{
+     if(change.newPassword!==change.repeat)throw Error('تکرار رمز یکسان نیست.');
+     await api('login',{...values,newPassword:change.newPassword});
+     location.reload();
+    });
+    form.append(button('بازگشت به ورود',()=>location.reload()));
+    next.focus();
+    return;
+   }
    location.reload();
   });
   shell.append(form);
@@ -160,7 +171,7 @@ function directoryPanel(key,panel,data,save){
   const username=field(form,'نام کاربری','username','','text',true);
   const display=field(form,'نام نمایشی','display_name');
   const password=field(form,'رمز عبور','password','','password',true);
-  password.minLength=10;
+  password.minLength=8;
   const enabled=field(form,'فعال','enabled',true,'checkbox');
   pick.onchange=()=>{
    const user=users.find(row=>row.id===pick.value);
@@ -169,7 +180,7 @@ function directoryPanel(key,panel,data,save){
    enabled.checked=user?.enabled??true;
    password.value='';
    password.required=!user;
-   password.placeholder=user?'خالی بماند تا تغییر نکند':'حداقل ۱۰ نویسه';
+   password.placeholder=user?'خالی بماند تا تغییر نکند':'حداقل ۸ نویسه';
   };
   pick.onchange();
   submit(form,'ذخیره کاربر',values=>save({...values,kind:'user',id:pick.value,enabled:enabled.checked}));
