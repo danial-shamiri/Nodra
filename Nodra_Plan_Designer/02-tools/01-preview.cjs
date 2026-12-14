@@ -27,6 +27,9 @@ const contentTypes = {
 };
 
 const server = http.createServer(async (request, response) => {
+  response.setHeader('X-Content-Type-Options','nosniff');
+  response.setHeader('Content-Security-Policy',"default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-ancestors 'none'; object-src 'none'; base-uri 'none'");
+  if(request.url.startsWith('/api/'))return require('../server/api.cjs')(request,response);
   if (!['GET', 'HEAD'].includes(request.method)) {
     response.writeHead(405, { Allow: 'GET, HEAD' }).end();
     return;
@@ -46,7 +49,7 @@ const server = http.createServer(async (request, response) => {
     response.writeHead(200, {
       'Content-Type': type,
       'Content-Length': content.length,
-      'Cache-Control': 'no-cache',
+      'Cache-Control': 'no-store',
       'X-Plan-Designer': instance,
     });
     response.end(request.method === 'HEAD' ? undefined : content);

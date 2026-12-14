@@ -1,0 +1,6 @@
+{
+  "name":"nodra-plan-designer",
+  "private":true,
+  "scripts":{"start":"node 02-tools/serve.cjs","worker":"node server/worker.cjs"},
+  "dependencies":{"pg":"8.23.1","sharp":"^0.34.5","digest-fetch":"^3.1.1"}
+}

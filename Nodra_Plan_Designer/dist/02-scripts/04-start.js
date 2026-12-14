@@ -1,3 +1,4 @@
+import {start} from './08-account.js';
 const names = [
  "camera",
  "dome",
@@ -58,6 +59,7 @@ const names = [
  "sampleFloor"
 ];
 try {
+ if(await start()){
  await Promise.all(names.map(async name => {
   const response = await fetch(new URL("../03-images/" + name + ".svg", import.meta.url));
   if (!response.ok) throw new Error(name + ": " + response.status);
@@ -70,8 +72,9 @@ try {
  document.querySelectorAll("[data-icon]").forEach(el => { el.innerHTML = icon(el.dataset.icon); });
  document.querySelector("#compassArt").innerHTML = paths.compass;
  await import("./03-editor.js");
+ }
 } catch (error) {
- document.querySelector("#hint").textContent = "بارگذاری ویرایشگر کامل نشد. صفحه را تازه‌سازی کنید.";
+ document.body.textContent = "بارگذاری ویرایشگر کامل نشد. اتصال سرور را بررسی و صفحه را تازه‌سازی کنید.";
  console.error(error);
 } finally {
  document.body.inert = false;

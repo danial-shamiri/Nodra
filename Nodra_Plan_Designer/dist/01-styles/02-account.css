@@ -1,0 +1,31 @@
+body[inert] header,body[inert] main{visibility:hidden}
+main.entry{width:100%;max-width:none;display:grid;place-items:center;min-height:100dvh;padding:24px;background:radial-gradient(ellipse at top,#173639,transparent 68%),var(--bg)}
+.portal{font:15px Vazir,Tahoma,sans-serif;background:var(--card);color:var(--ink);border:1px solid var(--line);padding:26px;border-radius:20px;text-align:start}
+form.portal{width:min(400px,90vw);display:grid;gap:16px;box-shadow:0 22px 70px #0003}
+.portal h1,.portal h2,.portal h3,.portal p{margin:0}
+.portal h1,.portal h2{font-size:21px}
+.portal h3{font-size:16px;margin-top:18px}
+.portal p{color:var(--muted);font-size:14px;line-height:1.9}
+.portal>img{height:40px;max-width:160px;object-fit:contain}
+dialog.portal{width:min(820px,95vw);max-height:90dvh;overflow:auto}
+dialog.portal::backdrop{background:#020b0dc7}
+.portalHead,.record,.portal nav,.accountActions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.portalHead,.record{justify-content:space-between}
+.portal nav,.record{padding:12px 0;border-bottom:1px solid var(--line)}
+.portal button,.accountActions button,.archiveActions button{border:1px solid var(--line);border-radius:9px;padding:6px 12px;color:var(--ink);background:var(--inset);font:inherit}
+.portal .primary,.portal .active{background:var(--mint);color:var(--bg);font-weight:700}
+.portal button:hover{border-color:var(--mint)}
+.portal .primary:hover,.portal .active:hover{background:var(--mint);opacity:.88}
+.portal form{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr));gap:16px;align-items:end;margin:16px 0}
+.portal label{display:grid;gap:6px;color:var(--muted);font-size:14px}
+.portal :is(input,select){padding:8px 12px;color:var(--ink);font:inherit;border:1px solid var(--line);background:var(--inset);border-radius:9px;width:100%;min-width:0}
+.portal label:has(input[type=checkbox]){display:flex;align-items:center;gap:10px;min-height:40px}
+.portal input[type=checkbox]{width:18px;height:18px;accent-color:var(--mint)}
+.portal .notice{color:var(--cam);font-size:13px}
+.portal .notice:empty{display:none}
+.portal section{padding-top:16px}
+.portal section img{display:block;max-width:100%;max-height:300px;margin:12px auto}
+.readOnly :is(#designTools,#side,#map){pointer-events:none;opacity:.78}
+#exportArchive,[hidden]{display:none!important}
+.archiveActions{flex-wrap:wrap}
+@media(max-width:780px){header :is(.crumb,.avatar,.divider){display:none}.accountActions button{font-size:12px;padding:6px}.portal{padding:16px}}

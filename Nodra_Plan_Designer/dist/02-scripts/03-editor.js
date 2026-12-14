@@ -1,5 +1,7 @@
-import {makeArchive, readArchive} from './07-archive.js';
-const key='eitc-floor-studio-v1';
+import {readArchive} from './07-archive.js';
+import {api} from './08-account.js';
+const session=window.nodra;
+const meta=Object.fromEntries(session.plans.map(row=>[row.legacy_id,row]));
 const map=$('#map'), canvas=$('.canvasarea'), studio=$('.studio'), palette=$('#palette');
 const designTools=$('#designTools');
 const origin={x:430,y:290};
@@ -18,27 +20,32 @@ const cameraFields=[
 ];
 const apField={id:'apRadius',label:'شعاع برد',min:.5,max:100,step:.1,unit:' متر'};
 const sampleRack=['switch','patch','ups'];
-let data={1:structuredClone(seed),2:blank()};
-let floor='1', tool='select', selected=null, selectedCoverage=null, coverageOwner=null;
+const data=Object.fromEntries(session.plans.map(row=>[row.legacy_id,row.document]));
+let floor=(session.plans.find(row=>row.plan_id===session.prefs.last_plan_id)??session.plans[0]).legacy_id;
+let tool='select', selected=null, selectedCoverage=null, coverageOwner=null;
 let start=null, hover=null, measurement=null, gesture=null, libraryDrag=null, guideAxis=null;
 let arcChord=null, brushSize=1, measuredLine=null, rotatingWall=null;
 let windowStart=null, windowError='';
 let zoomIndex=zoomLevels.indexOf(1), center={...origin}, pixelsPerUnit=1;
-let canStore=true;
+let pending=Promise.resolve(), saving=0;
+const errors=new Map();
+const savedText=()=>errors.size?[...errors.values()][0]:saving?'در حال ذخیره روی سرور…':meta[floor]?.editable?'ذخیره‌شده روی سرور':'فقط مشاهده';
+window.addEventListener('beforeunload',event=>{if(window.unsaved){event.preventDefault();event.returnValue=''}});
+function locks(){
+ const readOnly=!meta[floor].editable;
+ document.body.classList.toggle('readOnly',readOnly);
+ for(const id of ['#save','#undo','#redo','#managePlans'])$(id).disabled=readOnly&&!session.create;
+ for(const id of ['#save','#undo','#redo'])$(id).disabled=readOnly;
+ $('#addPlan').hidden=!session.create;
+ $('#restoreArchive').hidden=!session.create;
+ $('#exportArchive').hidden=true;
+}
 const historyByFloor={};
 const floorNames={'1':'طبقه اول','2':'طبقه دوم'};
 const floorName=id=>data[id].name??floorNames[id]??id;
 const buildingOf=id=>data[id].building??'ساختمان مرکزی';
 const storeyOf=id=>data[id].storey??floorNames[id]??floorName(id);
 const floorHistory=()=>historyByFloor[floor]??={past:[],future:[]};
-try {
- const raw=localStorage.getItem(key);
- if(raw){
-  const saved=JSON.parse(raw);
-  if(['1','2'].every(f=>Array.isArray(saved[f]?.walls)&&Array.isArray(saved[f]?.items)))data=saved;
- }
- document.body.classList.toggle('light',localStorage.getItem(key+'theme')==='light');
-} catch { canStore=false }
 const plan=()=>data[floor];
 const picked=()=>plan().items.find(i=>i.id===selected)||plan().walls.find(w=>w.id===selected);
 const snapshot=()=>JSON.stringify(plan());
@@ -54,10 +61,29 @@ function checkpoint(before){
  future.length=0;
  persist();
 }
-function persist(){
- try {localStorage.setItem(key,JSON.stringify(data));canStore=true}
- catch {canStore=false}
+function persist(key=floor){
+ if(meta[key]&&!meta[key].editable)return Promise.resolve(false);
+ const document=structuredClone(data[key]);
+ saving++;
+ window.unsaved=true;
  status();
+ pending=pending.then(async()=>{
+  try{
+   const result=await api('plans',{changes:[{key,document,version:meta[key]?.version??0}]});
+   const saved=result.saved[0];
+   meta[key]={...meta[key],plan_id:saved.id,version:saved.version,editable:true};
+   errors.delete(key);
+   return true;
+  }catch(error){
+   errors.set(key,'ذخیره نشد: '+error.message);
+   return false;
+  }finally{
+   saving--;
+   window.unsaved=Boolean(saving||errors.size);
+   status();
+  }
+ });
+ return pending;
 }
 function travel(back){
  resetPointer();
@@ -321,7 +347,7 @@ function status(){
  else if(tool==='measure')message='دو نقطه را مشخص کن تا فاصله‌شان نمایش داده شود.';
  $('#hint').textContent=message;
  $('#count').textContent=fa(plan().items.filter(i=>equipment[i.type]).length)+' تجهیز شبکه';
- $('#saved').textContent=canStore?'ذخیرهٔ خودکار در این مرورگر':'ذخیره‌سازی مرورگر در دسترس نیست';
+ $('#saved').textContent=savedText();
  const {past,future}=floorHistory();
  $('#undo').disabled=!past.length;
  $('#redo').disabled=!future.length;
@@ -444,31 +470,21 @@ function technicalForm(item){
   wrapper.append(input);
   form.append(wrapper);
  }
- function locationInput(label,value){
-   const input=document.createElement('input');
-   input.placeholder=label;
-   input.setAttribute('aria-label',label);
-   input.maxLength=60;
-   input.required=true;
-   input.value=value;
-   return input;
-  }
-  const building=locationInput('نام ساختمان',buildingOf(id??floor));
-  const storey=locationInput('نام طبقه',storeyOf(id??floor));
   const save=document.createElement('button');
  save.className='planSave';
  save.textContent='ذخیره مشخصات';
  const message=document.createElement('span');
  message.setAttribute('role','status');
  form.append(save,message);
- form.onsubmit=e=>{
+ form.onsubmit=async e=>{
   e.preventDefault();
   const before=snapshot();
   const details=Object.fromEntries([...new FormData(form)].map(([key,value])=>[key,value.trim()]));
   if(details.port)details.port=Number(details.port);
   item.technical=details;
   checkpoint(before);
-  message.textContent=canStore?'ذخیره شد.':'ذخیره‌سازی در دسترس نیست.';
+  await pending;
+  message.textContent=savedText();
  };
  return form;
 }
@@ -994,10 +1010,10 @@ $('#category').onchange=$('#officeGroup').onchange=()=>{choose('select');renderP
 $('#undo').innerHTML=icon('undo');
 $('#redo').innerHTML=icon('redo');
 let saveToastTimer;
-$('#save').onclick=()=>{
- persist();
+$('#save').onclick=async()=>{
+ const saved=await persist();
  const toast=$('#saveToast');
- toast.textContent=canStore?'پلان ذخیره شد.':'ذخیره‌سازی در دسترس نیست.';
+ toast.textContent=saved?'پلان روی سرور ذخیره شد.':savedText();
  toast.hidden=false;
  clearTimeout(saveToastTimer);
  saveToastTimer=setTimeout(()=>{toast.hidden=true},3000);
@@ -1006,12 +1022,14 @@ $('#undo').onclick=()=>travel(true);
 $('#redo').onclick=()=>travel(false);
 $('#theme').onclick=()=>{
  document.body.classList.toggle('light');
- try{localStorage.setItem(key+'theme',document.body.classList.contains('light')?'light':'dark')}catch{}
+ window.preference({theme:document.body.classList.contains('light')?'light':'dark'});
  render();
 };
 function openPlan(id){
  resetPointer();
  floor=id;
+ locks();
+ window.preference({last_plan_id:meta[id].plan_id});
  setFloorLabel(id);
  renderFloorOptions();
  selected=null;
@@ -1050,18 +1068,21 @@ function appendPlanRow(id=null){
   save.className='planSave';
   save.textContent='ذخیره پلان';
   save.title='Save Plan';
-  row.onsubmit=e=>{
+  row.onsubmit=async e=>{
    e.preventDefault();
    const value=name.value.trim();
    if(!value||!building.value.trim()||!storey.value.trim())return;
    const key=id??uid('plan');
    const previous=data[key];
    data[key]={...(previous??blank()),name:value,building:building.value.trim(),storey:storey.value.trim()};
-   persist();
-   if(!canStore){
+   save.disabled=true;
+   const stored=await persist(key);
+   save.disabled=false;
+   if(!stored){
     if(previous)data[key]=previous;
     else delete data[key];
-    name.setCustomValidity(uiText('ذخیره‌سازی در دسترس نیست.'));
+    name.setCustomValidity(errors.get(key)||'امکان ذخیره وجود ندارد.');
+    if(!previous){errors.delete(key);window.unsaved=Boolean(saving||errors.size);status()}
     name.reportValidity();
     return;
    }
@@ -1077,7 +1098,20 @@ function appendPlanRow(id=null){
    label.append(input);
    row.append(label);
   }
+  if(id&&!meta[id].editable)name.disabled=save.disabled=true;
+  if(!session.create||save.disabled)building.readOnly=storey.readOnly=true;
   row.append(save);
+  if(id&&meta[id].removable){
+   const remove=document.createElement('button');
+   remove.type='button';
+   remove.textContent='حذف';
+   remove.onclick=async()=>{
+    if(window.unsaved||!confirm('این پلان از فهرست حذف شود؟'))return;
+    try{await api('remove',{id:meta[id].plan_id,version:meta[id].version});location.reload()}
+    catch(error){alert(error.message)}
+   };
+   row.append(remove);
+  }
   list.append(row);
   if(id===null)name.focus();
 }
@@ -1104,38 +1138,36 @@ $('#floor').onchange=e=>openPlan(e.target.value);
 $('#managePlans').onclick=()=>{renderPlanList();$('#plansDialog').showModal()};
 $('#addPlan').onclick=()=>appendPlanRow();
 const archiveStatus=message=>{$('#archiveStatus').textContent=message};
-$('#exportArchive').onclick=()=>{
- try{
-  const bytes=makeArchive(data,floor,{buildingOf,storeyOf,floorName});
-  const url=URL.createObjectURL(new Blob([bytes],{type:'application/zip'}));
-  const link=document.createElement('a');
-  link.href=url;
-  link.download='Plan-Designer-'+new Date().toISOString().replace(/[:.]/g,'-')+'.zip';
-  link.click();
-  setTimeout(()=>URL.revokeObjectURL(url),60000);
-  archiveStatus('فایل پشتیبان آماده شد.');
- }catch(error){archiveStatus('ساخت پشتیبان ناموفق بود.');console.error(error)}
-};
+$('#restoreArchive').textContent='ورود پشتیبان به‌عنوان پلان جدید';
 $('#restoreArchive').onclick=()=>$('#archiveFile').click();
-$('#archiveFile').onchange=async e=>{
- const file=e.target.files[0];
- e.target.value='';
+async function importPlans(plans){
+ if(!session.create||window.unsaved)throw Error('ابتدا تغییرات در حال ذخیره را بررسی کنید.');
+ const changes=Object.entries(plans).map(([key,document])=>({key:uid('plan'),version:0,document:{...document,name:document.name??floorNames[key]??key,storey:document.storey??floorNames[key]??key}}));
+ await api('plans',{changes});
+ location.reload();
+}
+$('#archiveFile').onchange=async event=>{
+ const file=event.target.files[0];
+ event.target.value='';
  if(!file)return;
- try{
-  const backup=await readArchive(file);
-  if(!confirm(uiText('با بازیابی، همهٔ پلان‌های فعلی با پلان‌های فایل جایگزین می‌شوند. ادامه می‌دهید؟')))return;
-  localStorage.setItem(key,JSON.stringify(backup.plans));
-  resetPointer();
-  data=backup.plans;
-  for(const id of Object.keys(historyByFloor))delete historyByFloor[id];
-  canStore=true;
-  technicalCamera=null;
-  openPlan(backup.active);
-  renderPlanList();
-  archiveStatus('پلان‌ها بازیابی شدند.');
- }catch(error){archiveStatus('بازیابی انجام نشد. فایل پشتیبان و فضای ذخیره‌سازی را بررسی کنید.');console.error(error)}
+ try{await importPlans((await readArchive(file)).plans)}
+ catch(error){archiveStatus(error.message)}
 };
+if(session.create){
+ const transfer=document.createElement('button');
+ transfer.type='button';
+ transfer.textContent='انتقال پلان‌های قدیمی این مرورگر';
+ transfer.onclick=async()=>{
+  try{
+   const legacy=localStorage.getItem('eitc-floor-studio-v1');
+   if(!legacy)return archiveStatus('در این مرورگر و نشانی، پلان قدیمی پیدا نشد.');
+   if(confirm('یک کپی از پلان‌های قدیمی به سرور اضافه شود؟'))await importPlans(JSON.parse(legacy));
+  }catch(error){archiveStatus(error.message)}
+ };
+ $('#restoreArchive').after(transfer);
+}
 window.addEventListener('keydown',e=>{
+ if(document.querySelector('dialog.portal[open]')||!meta[floor].editable)return;
  if($('#plansDialog').open||document.querySelector('.camera3d[open]'))return;
  if(e.key==='Escape'){
   if(libraryDrag){clearLibraryDrag();return}
@@ -1154,6 +1186,7 @@ window.addEventListener('keydown',e=>{
  else if(e.key==='Delete')removeSelected();
 });
 new ResizeObserver(renderScene).observe(map);
+locks();
 setFloorLabel(floor);
 renderFloorOptions();
 $('#rotateWall').onclick=()=>{rotatingWall=selected;$('#lineMenu').hidePopover();renderScene()};

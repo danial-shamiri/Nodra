@@ -42,7 +42,6 @@
  };
  const digits=s=>s.replace(/[۰-۹]/g,c=>'۰۱۲۳۴۵۶۷۸۹'.indexOf(c)).replace(/٫/g,'.').replace(/٬/g,',').replace(/٪/g,'%');
  let language='fa';
- try{if(localStorage.getItem('eitc-floor-studio-v1language')==='en')language='en'}catch{}
  function translate(source){
   if(language!=='en')return source;
   const text=source.trim();
@@ -116,7 +115,7 @@
   }
   button.onclick=()=>{
    language=language==='en'?'fa':'en';
-   try{localStorage.setItem('eitc-floor-studio-v1language',language)}catch{}
+   window.preference?.({language});
    apply();
   };
   apply();
