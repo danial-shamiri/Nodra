@@ -22,6 +22,7 @@ import mfa
 import backups
 import health
 import live_mp4
+import yolo
 from integrations import discover, recorder_disks, rtsp_path, uri
 from media import LIVE_INPUT, archive_path, export_job, ingest, kill, media_slots
 from security import (
@@ -367,6 +368,14 @@ class Web(BaseHTTPRequestHandler):
                 audit(c, user["name"], "شروع پشتیبان‌گیری پایگاه داده")
                 return self.reply(job, 202)
             admin = role in MANAGED_ROLES
+            if route == "/api/yolo":
+                if not admin:
+                    return self.reply({"error": "دسترسی کافی ندارید"}, 403)
+                if post:
+                    yolo.configure(c, d.get("channels"))
+                    audit(c, user["name"], "تغییر دوربین‌های تحلیل YOLO")
+                    c.commit()
+                return self.reply(yolo.analysis.report(c))
             can_export = admin or role == "operator"
             if (
                 (route == "/api/logs" and role != "superadmin")
@@ -1205,10 +1214,13 @@ def run(on_ready=None):
         threading.Thread(target=health.network_loop, daemon=True).start()
         threading.Thread(target=health.mac_loop, daemon=True).start()
         threading.Thread(target=health.video_loop, daemon=True).start()
+        yolo.analysis.thread.start()
         log.info("Nodra VMS started on port %d", PORT)
         if on_ready:
             threading.Thread(target=on_ready, daemon=True).start()
         try:
             service.serve_forever()
         finally:
+            yolo.analysis.closed.set()
+            yolo.analysis.thread.join(timeout=8)
             log.info("Nodra VMS stopped")

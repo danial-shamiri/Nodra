@@ -1998,3 +1998,16 @@ html[dir="ltr"] .map-recorder {
 #mfa-step code { direction: ltr; unicode-bidi: isolate; overflow-wrap: anywhere; }
 #mfa-step div { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
 .mfa-users { overflow-x: auto; margin-block: .75rem; }
+.yolo-cameras {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  gap: .5rem 1rem;
+  max-height: 16rem;
+  overflow: auto;
+  margin-block: .75rem;
+}
+.yolo-cameras input[type="checkbox"] {
+  width: auto;
+  min-height: 0;
+  margin-inline-end: .3rem;
+}

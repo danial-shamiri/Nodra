@@ -111,3 +111,18 @@ CREATE TABLE IF NOT EXISTS mfa_policy (
     id INTEGER PRIMARY KEY CHECK(id=1), overrides JSONB NOT NULL DEFAULT '{}'::jsonb
 );
 INSERT INTO mfa_policy(id) VALUES(1) ON CONFLICT DO NOTHING;
+
+CREATE TABLE IF NOT EXISTS yolo_channels (
+    channel_id INTEGER PRIMARY KEY REFERENCES channels(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS yolo_detections (
+    uid UUID PRIMARY KEY,
+    sampled_at TIMESTAMPTZ NOT NULL,
+    camera_id INTEGER NOT NULL,
+    camera_name TEXT NOT NULL,
+    objects JSONB NOT NULL CHECK (jsonb_typeof(objects) = 'array')
+);
+
+CREATE INDEX IF NOT EXISTS yolo_detections_sampled
+    ON yolo_detections(sampled_at DESC, uid DESC);

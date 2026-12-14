@@ -335,6 +335,15 @@ def verify(directory):
                 stored = connection.execute("SELECT secret FROM devices").fetchone()["secret"]
                 connection.execute("UPDATE channels SET camera_ip=%s WHERE id=1", ("127.0.0.2",))
             assert request("/api/channelcheck", {"id": 1})[0] == 401
+            assert request("/api/yolo")[0] == 401
+            assert request("/api/yolo", {"channels": list(range(1, 12))}, cookie)[0] == 400
+            assert request("/api/yolo", {"channels": [1, 1]}, cookie)[0] == 400
+            assert request("/api/yolo", {"channels": [999999]}, cookie)[0] == 400
+            status, _, body = request("/api/yolo", {"channels": [1]}, cookie)
+            assert status == 200 and json.loads(body)["selected"] == [1]
+            assert json.loads(request("/api/yolo", cookie=cookie)[2])["selected"] == [1]
+            assert request("/api/yolo", {"channels": []}, cookie)[0] == 200
+            assert json.loads(request("/api/yolo", cookie=cookie)[2])["selected"] == []
             with (
                 patch.object(web.health, "ping_camera", return_value="سالم") as ping,
                 patch.object(web.health, "sample_frame", return_value="available") as frame,
@@ -418,6 +427,8 @@ def verify(directory):
             assert request("/api/device", device, viewer)[0] == 403
             assert request("/api/diskhealth", disk_request, viewer)[0] == 403
             assert request("/api/channelcheck", {"id": 1}, viewer)[0] == 403
+            assert request("/api/yolo", cookie=viewer)[0] == 403
+            assert request("/api/yolo", {"channels": [1]}, viewer)[0] == 403
             assert request("/api/clip?id=1", cookie=viewer)[0] == 403
             assert request("/api/case", {"name": "denied"}, viewer)[0] == 403
             assert request("/api/audit", cookie=viewer)[0] == 403

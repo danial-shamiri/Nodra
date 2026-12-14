@@ -2181,7 +2181,140 @@ function startPoll() {
   }, 1800);
 }
 function eventPage() {
-  contents.innerHTML = panel('صف رویدادها', empty('فعلاً رویدادی نمایش داده نمی‌شود.'));
+  const recorderNames = new Map(state.devices.map((device) => [device.id, device.name]));
+  const cameras = state.channels.map((channel) =>
+    '<label><input type="checkbox" name="channel" value="' + channel.id + '"> ' +
+      esc((recorderNames.get(channel.device) || '') + ' · ' + channel.name) + '</label>',
+  ).join('');
+  contents.innerHTML = panel(
+    'تحلیل دوربین با YOLO',
+    '<form id="yolo-form"><fieldset disabled><legend>' +
+      esc(t('حداکثر ۱۰ دوربین انتخاب کنید.')) + '</legend><div class="yolo-cameras">' +
+      (cameras || empty('هنوز کانالی ثبت نشده است.')) +
+      '</div><button type="submit">' + esc(t('ذخیرهٔ انتخاب دوربین‌ها')) +
+      '</button></fieldset><p id="yolo-feedback" role="alert" hidden></p></form>' +
+      '<p id="yolo-status" role="status"></p><div id="yolo-streams"></div>',
+  ) + panel('تشخیص‌های اخیر', '<div id="yolo-results"></div>');
+  const form = $('#yolo-form');
+  const fields = form.querySelector('fieldset');
+  const feedback = $('#yolo-feedback');
+  const status = $('#yolo-status');
+  const streams = $('#yolo-streams');
+  const results = $('#yolo-results');
+  const names = new Map(state.channels.map((channel) => [channel.id, channel.name]));
+  let saving = false;
+  let revision = 0;
+  let timer;
+  let loaded = false;
+  const modelStates = {
+    idle: 'برای شروع، دوربین‌ها را انتخاب کنید.',
+    loading: 'در حال بارگذاری مدل YOLO…',
+    missing_model: 'مدل yolox_nano.onnx در پوشهٔ models داده‌های Nodra پیدا نشد.',
+    model_error: 'بارگذاری مدل YOLO ناموفق بود. مدل و وابستگی‌ها را بررسی کنید.',
+    analysis_error: 'تحلیل با خطا روبه‌رو شد. گزارش سرور را بررسی کنید.',
+    ready: 'YOLO فعال است. هدف هر دوربین یک فریم در ثانیه است.',
+  };
+  const cameraStates = {
+    connecting: 'در حال اتصال…',
+    busy: 'ظرفیت پردازش تکمیل است',
+    streaming: 'در حال دریافت تصویر',
+    offline: 'تصویر در دسترس نیست؛ اتصال مجدد…',
+  };
+  const clothingLabels = { upper: 'لباس بالاتنه', lower: 'لباس پایین‌تنه' };
+  const objectLabels = {
+    person: 'فرد', backpack: 'کوله‌پشتی', umbrella: 'چتر',
+    handbag: 'کیف دستی', tie: 'کراوات', suitcase: 'چمدان',
+  };
+  const colors = {
+    black: 'سیاه', gray: 'خاکستری', white: 'سفید', red: 'قرمز', orange: 'نارنجی',
+    yellow: 'زرد', green: 'سبز', blue: 'آبی', purple: 'بنفش', pink: 'صورتی',
+    brown: 'قهوه‌ای', beige: 'بژ',
+  };
+  const localLabel = (label, labels) => language === 'en' ? label : (labels[label] || label);
+  const colorLabel = (color, hexCode) =>
+    esc(localLabel(color, colors)) + ' (<bdi>' + esc(hexCode) + '</bdi>)';
+  const detectionLine = ({ name, color, details }) => {
+    const clothing = Object.entries(clothingLabels).flatMap(([region, label]) => {
+      const estimate = details.clothing?.[region];
+      return estimate ? [esc(t(label)) + ' ' + colorLabel(estimate.color, estimate.color_hex)] : [];
+    });
+    const appearance = name === 'person' && details.clothing !== undefined
+      ? (clothing.join(' · ') || esc(t('رنگ لباس قابل برآورد نیست')))
+      : colorLabel(color, details.color_hex);
+    return '<li>' + esc(localLabel(name, objectLabels)) + ' · ' + appearance +
+      ' · <bdi>' + Math.round(details.confidence * 100) + '%</bdi></li>';
+  };
+  const show = (data) => {
+    if (!form.isConnected) return;
+    status.textContent = t(modelStates[data.model] || modelStates.idle);
+    if (!loaded || saving) {
+      const selected = new Set(data.selected);
+      form.querySelectorAll('input').forEach((input) => {
+        input.checked = selected.has(Number(input.value));
+      });
+      fields.disabled = false;
+      loaded = true;
+    }
+    streams.innerHTML = table(['دوربین', 'وضعیت', 'فریم‌های تحلیل‌شده در ۳۰ ثانیه'], data.cameras.map((camera) => [
+      esc(names.get(camera.id) || camera.id),
+      esc(t(cameraStates[camera.state])),
+      f(camera.frames_30s),
+    ]));
+    results.innerHTML = table(['زمان', 'شناسه (UID)', 'دوربین', 'اشیای تشخیص‌داده‌شده'], data.recent.map((sample) => [
+      esc(new Date(sample.sampled_at).toLocaleString(language === 'en' ? 'en-GB' : 'fa-IR')),
+      '<code dir="ltr">' + esc(sample.uid) + '</code>',
+      esc(sample.camera_name || sample.camera_id),
+      '<ul>' + sample.objects.map(detectionLine).join('') + '</ul>',
+    ])) || empty('در ۱۵ دقیقهٔ اخیر تشخیصی ثبت نشده است.');
+  };
+  const refreshYolo = async () => {
+    if (!form.isConnected) return;
+    if (!saving) {
+      const requestRevision = revision;
+      try {
+        const data = await api('yolo');
+        if (requestRevision === revision) show(data);
+      } catch (error) {
+        if (requestRevision === revision && form.isConnected) status.textContent = t(error.message);
+      }
+    }
+    if (!saving && form.isConnected) {
+      clearTimeout(timer);
+      timer = setTimeout(refreshYolo, 3000);
+    }
+  };
+  form.addEventListener('change', () => { feedback.hidden = true; });
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (saving) return;
+    const selected = new FormData(form).getAll('channel').map(Number);
+    feedback.hidden = true;
+    if (selected.length > 10) {
+      feedback.textContent = t('حداکثر ۱۰ دوربین انتخاب کنید.');
+      feedback.hidden = false;
+      return;
+    }
+    saving = true;
+    revision++;
+    fields.disabled = true;
+    clearTimeout(timer);
+    try {
+      show(await api('yolo', { channels: selected }));
+    } catch (error) {
+      if (form.isConnected) {
+        feedback.textContent = t(error.message);
+        feedback.hidden = false;
+      }
+    } finally {
+      saving = false;
+      fields.disabled = false;
+      if (form.isConnected) {
+        clearTimeout(timer);
+        timer = setTimeout(refreshYolo, 3000);
+      }
+    }
+  });
+  refreshYolo();
 }
 const timeText = (s) =>
   new Date(s.replace(' ', 'T') + 'Z').toLocaleString(language === 'en' ? 'en-GB' : 'fa-IR');
