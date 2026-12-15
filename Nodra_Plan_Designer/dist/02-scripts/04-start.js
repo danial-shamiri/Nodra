@@ -61,7 +61,7 @@ const names = [
 try {
  if(await start()){
  await Promise.all(names.map(async name => {
-  const response = await fetch(new URL("../03-images/" + name + ".svg", import.meta.url));
+  const response = await fetch(new URL("../03-images/symbols/" + name + ".svg", import.meta.url));
   if (!response.ok) throw new Error(name + ": " + response.status);
   const fragment = document.createElement("template");
   fragment.innerHTML = await response.text();

@@ -1,12 +1,13 @@
 <!doctype html>
 <html lang="fa" dir="rtl">
 <head>
+<link rel="icon" type="image/png" href="03-images/nodra-plan-designer-logo.png">
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#0c1a1d"><title>ویرایشگر پلان | EITC</title>
 <link rel="icon" href="data:,"><link rel="stylesheet" href="01-styles/01-editor.css">
 <link rel="stylesheet" href="01-styles/02-account.css">
 </head>
 <body inert>
-<header><img class="brand" src="03-images/nodra-logo.png" alt="Nodra"><span class="divider"></span><span class="crumb">مدیریت شبکه <i>‹</i> نقشه‌های فیزیکی</span><div class="grow"></div><button id="language" type="button" title="Switch to English" aria-label="Switch to English">English</button><button id="theme" class="square" title="Toggle Theme" aria-label="تغییر تم"></button><span class="avatar" dir="ltr">DS</span></header>
+<header><img class="brand" src="03-images/nodra-plan-designer-logo.png" alt="Nodra Plan Designer"><span class="divider"></span><span class="crumb">مدیریت شبکه <i>‹</i> نقشه‌های فیزیکی</span><div class="grow"></div><button id="language" type="button" title="Switch to English" aria-label="Switch to English">English</button><button id="theme" class="square" title="Toggle Theme" aria-label="تغییر تم"></button><span class="avatar" dir="ltr">DS</span></header>
 <main>
 <div class="titlebar"><div><h1>ویرایشگر پلان</h1><div class="context"><span data-icon="building"></span><span id="buildingLabel">ساختمان مرکزی</span> <i>/</i> <span id="storeyLabel"></span> <i id="storeyDivider">/</i> <span id="levelname">طبقه اول</span></div></div><div class="floorControl"><button id="managePlans" class="square" title="Edit Building Plans" aria-label="ویرایش پلان ساختمان"><span data-icon="layers"></span></button><select id="floor" aria-label="انتخاب پلان" title="Select Plan"></select></div></div>
 <div class="studio"><section class="canvasbox" aria-label="بوم پلان"><div class="canvashead"><span class="canvaslabel"><span data-icon="plan"></span> پلان طبقه</span><div id="designTools" role="group" aria-label="ابزارهای طراحی"></div><div id="eraserMenu" class="actionDropdown" popover><button type="button" id="eraseWhole" title="Whole Eraser">پاک‌کن کلی</button><button type="button" id="erasePartial" title="Partial Eraser">پاک‌کن جزئی</button></div><div class="history"><button class="square" id="save" title="Save" aria-label="ذخیرهٔ پلان"><span data-icon="save"></span></button><button class="square" id="undo" aria-label="واگرد" title="Undo"></button><button class="square" id="redo" aria-label="انجام دوباره" title="Redo"></button><button class="square" id="panel" title="Toggle Tools" aria-label="نمایش پنل ابزار" aria-controls="side" aria-expanded="false"><span data-icon="layers"></span></button><button class="square" id="expand" title="Full Screen" aria-label="تمام‌صفحه"><span data-icon="expand"></span></button></div></div>

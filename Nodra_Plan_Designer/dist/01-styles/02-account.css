@@ -6,7 +6,7 @@ form.portal{width:min(400px,90vw);display:grid;gap:16px;box-shadow:0 22px 70px #
 .portal h1,.portal h2{font-size:21px}
 .portal h3{font-size:16px;margin-top:18px}
 .portal p{color:var(--muted);font-size:14px;line-height:1.9}
-.portal>img{height:40px;max-width:160px;object-fit:contain}
+.portal>img{height:92px;width:92px;max-width:100%;object-fit:contain;justify-self:center}
 dialog.portal{width:min(820px,95vw);max-height:90dvh;overflow:auto}
 dialog.portal::backdrop{background:#020b0dc7}
 .portalHead,.record,.portal nav,.accountActions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}

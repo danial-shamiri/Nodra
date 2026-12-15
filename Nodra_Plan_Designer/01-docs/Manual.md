@@ -4,23 +4,9 @@ The planner is a Persian, right-to-left editor for building layouts and network
 equipment. The first floor opens with a furnished example. The second starts
 empty. Each floor has its own walls, items and editing history.
 
-## Run and publish
+## Run with Docker
 
-Copy the entire Plan Designer directory. Double-click 03-launchers/Start.bat on x64 Windows or run 03-launchers/Start.sh on glibc-based x64 or ARM64 Linux. Both start the bundled runtime and open the default browser. Keep the server running while editing. If Linux opens the script in a text editor, choose Run as Program or use `sh 03-launchers/Start.sh` in the project directory. A transfer that strips executable permissions may require `chmod +x 03-launchers/Start.sh` for direct launch. Linux desktops use xdg-open. The console prints the URL for manual opening. Plans are stored in the browser on each computer.
-
-For development with a separately installed Node.js, run `node 02-tools/serve.cjs` and open
-[the local editor](http://127.0.0.1:8786/). The server binds to the loopback
-interface. The app uses plain HTML, CSS and JavaScript and needs no package
-installation or build step. After changing the preview server, restart that
-process. Frontend edits only require a page refresh.
-
-For an independent preview, set `$env:EITC_PREVIEW_PORT = '8787'` in a separate
-PowerShell session before running the same command. Use the original browser,
-hostname and port to reopen existing plans. Each origin has its own storage.
-
-For static hosting, publish the **contents of `dist/`**, preserving its
-subdirectories. The page and stylesheet use relative asset URLs, so the same
-directory can also be mounted below a URL prefix.
+See the [container manager](../05-container-management/Manual.md).
 
 ## File inventory
 
@@ -42,69 +28,64 @@ command. Directory and filename prefixes group the remaining source and assets.
 | 10 | [dist/02-scripts/01-library.js](../dist/02-scripts/01-library.js) | Defines the symbol lookup, equipment and furniture types, dimensions, office groups, drawing tools and rack parts. Also provides shared Persian number formatting. |
 | 11 | [dist/02-scripts/02-plan.js](../dist/02-scripts/02-plan.js) | Defines the sample and empty floors, the scale of 30 plan units per meter, SVG drawing functions, camera visibility polygons, column outlines, access-point range circles, window sight openings, brush clipping, curved attachments, enclosed room shading and circular geometry. |
 | 12 | [dist/02-scripts/03-editor.js](../dist/02-scripts/03-editor.js) | Binds the interface to the active floor. Handles selection, drawing, snapping, drag and drop, camera technical details, access-point and rack editing, named plans, drawing tools, viewport changes, storage and per-plan undo/redo. |
-| 13 | [dist/03-images/01-logo.png](../dist/03-images/01-logo.png) | Original header logo retained as an asset. The adjacent SVG assets supply the compass, sample floor and library artwork. |
+| 13 | [dist/03-images/01-logo.png](../dist/03-images/01-logo.png) | Compatibility path for the current Plan Designer logo. |
 | 14 | [dist/04-fonts/01-vazir.ttf](../dist/04-fonts/01-vazir.ttf) | Local Persian typeface referenced by the stylesheet through a relative URL. |
-| 15 | [03-launchers/Start.bat](../03-launchers/Start.bat) | Windows entry point using the bundled x64 runtime. |
-| 16 | [03-launchers/Start.sh](../03-launchers/Start.sh) | Linux entry point selecting the CPU-specific runtime. |
-| 17 | [02-tools/runtime/win-x64/node.exe](../02-tools/runtime/win-x64/node.exe) | Node.js v24.23.0 runtime for Windows x64. |
-| 18 | [02-tools/runtime/linux-x64/node](../02-tools/runtime/linux-x64/node) | Node.js v24.23.0 runtime for glibc Linux x64. |
-| 19 | [02-tools/runtime/linux-arm64/node](../02-tools/runtime/linux-arm64/node) | Node.js v24.23.0 runtime for glibc Linux ARM64. |
-| 20 | [02-tools/runtime/LICENSE](../02-tools/runtime/LICENSE) | Bundled Node.js and third-party license notices. |
-| 21 | [dist/02-scripts/04-start.js](../dist/02-scripts/04-start.js) | Loads local SVG geometry and initializes the editor. |
-| 22 | [dist/03-images/ap.svg](../dist/03-images/ap.svg) | SVG artwork for ap. |
-| 23 | [dist/03-images/armchair.svg](../dist/03-images/armchair.svg) | SVG artwork for armchair. |
-| 24 | [dist/03-images/building.svg](../dist/03-images/building.svg) | SVG artwork for building. |
-| 25 | [dist/03-images/cabinet.svg](../dist/03-images/cabinet.svg) | SVG artwork for cabinet. |
-| 26 | [dist/03-images/camera.svg](../dist/03-images/camera.svg) | SVG artwork for camera. |
-| 27 | [dist/03-images/chair.svg](../dist/03-images/chair.svg) | SVG artwork for chair. |
-| 28 | [dist/03-images/collapse.svg](../dist/03-images/collapse.svg) | SVG artwork for collapse. |
-| 29 | [dist/03-images/column.svg](../dist/03-images/column.svg) | SVG artwork for column. |
-| 30 | [dist/03-images/compass.svg](../dist/03-images/compass.svg) | SVG artwork for compass. |
-| 31 | [dist/03-images/desk.svg](../dist/03-images/desk.svg) | SVG artwork for desk. |
-| 32 | [dist/03-images/deskL.svg](../dist/03-images/deskL.svg) | SVG artwork for desk l. |
-| 33 | [dist/03-images/diningTable.svg](../dist/03-images/diningTable.svg) | SVG artwork for dining table. |
-| 34 | [dist/03-images/dome.svg](../dist/03-images/dome.svg) | SVG artwork for dome. |
-| 35 | [dist/03-images/door.svg](../dist/03-images/door.svg) | SVG artwork for door. |
-| 36 | [dist/03-images/eraser.svg](../dist/03-images/eraser.svg) | SVG artwork for eraser. |
-| 37 | [dist/03-images/executiveDesk.svg](../dist/03-images/executiveDesk.svg) | SVG artwork for executive desk. |
-| 38 | [dist/03-images/expand.svg](../dist/03-images/expand.svg) | SVG artwork for expand. |
-| 39 | [dist/03-images/hand.svg](../dist/03-images/hand.svg) | SVG artwork for hand. |
-| 40 | [dist/03-images/layers.svg](../dist/03-images/layers.svg) | SVG artwork for layers. |
-| 41 | [dist/03-images/meeting4.svg](../dist/03-images/meeting4.svg) | SVG artwork for meeting 4. |
-| 42 | [dist/03-images/meeting5.svg](../dist/03-images/meeting5.svg) | SVG artwork for meeting 5. |
-| 43 | [dist/03-images/meeting6.svg](../dist/03-images/meeting6.svg) | SVG artwork for meeting 6. |
-| 44 | [dist/03-images/meeting7.svg](../dist/03-images/meeting7.svg) | SVG artwork for meeting 7. |
-| 45 | [dist/03-images/meeting8.svg](../dist/03-images/meeting8.svg) | SVG artwork for meeting 8. |
-| 46 | [dist/03-images/moon.svg](../dist/03-images/moon.svg) | SVG artwork for moon. |
-| 47 | [dist/03-images/patch.svg](../dist/03-images/patch.svg) | SVG artwork for patch. |
-| 48 | [dist/03-images/pencil.svg](../dist/03-images/pencil.svg) | SVG artwork for pencil. |
-| 49 | [dist/03-images/plan.svg](../dist/03-images/plan.svg) | SVG artwork for plan. |
-| 50 | [dist/03-images/plant.svg](../dist/03-images/plant.svg) | SVG artwork for plant. |
-| 51 | [dist/03-images/plantBox.svg](../dist/03-images/plantBox.svg) | SVG artwork for plant box. |
-| 52 | [dist/03-images/plantTall.svg](../dist/03-images/plantTall.svg) | SVG artwork for plant tall. |
-| 53 | [dist/03-images/rack.svg](../dist/03-images/rack.svg) | SVG artwork for rack. |
-| 54 | [dist/03-images/rackPlan.svg](../dist/03-images/rackPlan.svg) | SVG artwork for rack plan. |
-| 55 | [dist/03-images/redo.svg](../dist/03-images/redo.svg) | SVG artwork for redo. |
-| 56 | [dist/03-images/room.svg](../dist/03-images/room.svg) | SVG artwork for room. |
-| 57 | [dist/03-images/router.svg](../dist/03-images/router.svg) | SVG artwork for router. |
-| 58 | [dist/03-images/sampleFloor.svg](../dist/03-images/sampleFloor.svg) | SVG artwork for sample floor. |
-| 59 | [dist/03-images/sliders.svg](../dist/03-images/sliders.svg) | SVG artwork for sliders. |
-| 60 | [dist/03-images/sofa.svg](../dist/03-images/sofa.svg) | SVG artwork for sofa. |
-| 61 | [dist/03-images/sofaL.svg](../dist/03-images/sofaL.svg) | SVG artwork for sofa l. |
-| 62 | [dist/03-images/stairs.svg](../dist/03-images/stairs.svg) | SVG artwork for stairs. |
-| 63 | [dist/03-images/sun.svg](../dist/03-images/sun.svg) | SVG artwork for sun. |
-| 64 | [dist/03-images/switch.svg](../dist/03-images/switch.svg) | SVG artwork for switch. |
-| 65 | [dist/03-images/trash.svg](../dist/03-images/trash.svg) | SVG artwork for trash. |
-| 66 | [dist/03-images/undo.svg](../dist/03-images/undo.svg) | SVG artwork for undo. |
-| 67 | [dist/03-images/ups.svg](../dist/03-images/ups.svg) | SVG artwork for ups. |
-| 68 | [dist/03-images/wall.svg](../dist/03-images/wall.svg) | SVG artwork for wall. |
-| 69 | [dist/03-images/wasteBin.svg](../dist/03-images/wasteBin.svg) | SVG artwork for waste bin. |
-| 70 | [dist/03-images/window.svg](../dist/03-images/window.svg) | SVG artwork for window. |
-| 71 | [dist/03-images/save.svg](../dist/03-images/save.svg) | Floppy-disk icon for manual plan saving. |
-| 72 | [dist/03-images/line-tool.svg](../dist/03-images/line-tool.svg) | Straight-line drawing icon. |
-| 73 | [dist/03-images/circle-tool.svg](../dist/03-images/circle-tool.svg) | Unfilled circle drawing icon. |
-| 74 | [dist/03-images/curve-tool.svg](../dist/03-images/curve-tool.svg) | Single-curve drawing icon. |
-| 75 | [dist/03-images/tape-tool.svg](../dist/03-images/tape-tool.svg) | Retractable tape-measure icon. |
+| 15 | [02-tools/runtime/LICENSE](../02-tools/runtime/LICENSE) | Bundled Node.js and third-party license notices. |
+| 16 | [dist/02-scripts/04-start.js](../dist/02-scripts/04-start.js) | Loads local SVG geometry and initializes the editor. |
+| 17 | [dist/03-images/symbols/ap.svg](../dist/03-images/symbols/ap.svg) | SVG artwork for ap. |
+| 18 | [dist/03-images/symbols/armchair.svg](../dist/03-images/symbols/armchair.svg) | SVG artwork for armchair. |
+| 19 | [dist/03-images/symbols/building.svg](../dist/03-images/symbols/building.svg) | SVG artwork for building. |
+| 20 | [dist/03-images/symbols/cabinet.svg](../dist/03-images/symbols/cabinet.svg) | SVG artwork for cabinet. |
+| 21 | [dist/03-images/symbols/camera.svg](../dist/03-images/symbols/camera.svg) | SVG artwork for camera. |
+| 22 | [dist/03-images/symbols/chair.svg](../dist/03-images/symbols/chair.svg) | SVG artwork for chair. |
+| 23 | [dist/03-images/symbols/collapse.svg](../dist/03-images/symbols/collapse.svg) | SVG artwork for collapse. |
+| 24 | [dist/03-images/symbols/column.svg](../dist/03-images/symbols/column.svg) | SVG artwork for column. |
+| 25 | [dist/03-images/symbols/compass.svg](../dist/03-images/symbols/compass.svg) | SVG artwork for compass. |
+| 26 | [dist/03-images/symbols/desk.svg](../dist/03-images/symbols/desk.svg) | SVG artwork for desk. |
+| 27 | [dist/03-images/symbols/deskL.svg](../dist/03-images/symbols/deskL.svg) | SVG artwork for desk l. |
+| 28 | [dist/03-images/symbols/diningTable.svg](../dist/03-images/symbols/diningTable.svg) | SVG artwork for dining table. |
+| 29 | [dist/03-images/symbols/dome.svg](../dist/03-images/symbols/dome.svg) | SVG artwork for dome. |
+| 30 | [dist/03-images/symbols/door.svg](../dist/03-images/symbols/door.svg) | SVG artwork for door. |
+| 31 | [dist/03-images/symbols/eraser.svg](../dist/03-images/symbols/eraser.svg) | SVG artwork for eraser. |
+| 32 | [dist/03-images/symbols/executiveDesk.svg](../dist/03-images/symbols/executiveDesk.svg) | SVG artwork for executive desk. |
+| 33 | [dist/03-images/symbols/expand.svg](../dist/03-images/symbols/expand.svg) | SVG artwork for expand. |
+| 34 | [dist/03-images/symbols/hand.svg](../dist/03-images/symbols/hand.svg) | SVG artwork for hand. |
+| 35 | [dist/03-images/symbols/layers.svg](../dist/03-images/symbols/layers.svg) | SVG artwork for layers. |
+| 36 | [dist/03-images/symbols/meeting4.svg](../dist/03-images/symbols/meeting4.svg) | SVG artwork for meeting 4. |
+| 37 | [dist/03-images/symbols/meeting5.svg](../dist/03-images/symbols/meeting5.svg) | SVG artwork for meeting 5. |
+| 38 | [dist/03-images/symbols/meeting6.svg](../dist/03-images/symbols/meeting6.svg) | SVG artwork for meeting 6. |
+| 39 | [dist/03-images/symbols/meeting7.svg](../dist/03-images/symbols/meeting7.svg) | SVG artwork for meeting 7. |
+| 40 | [dist/03-images/symbols/meeting8.svg](../dist/03-images/symbols/meeting8.svg) | SVG artwork for meeting 8. |
+| 41 | [dist/03-images/symbols/moon.svg](../dist/03-images/symbols/moon.svg) | SVG artwork for moon. |
+| 42 | [dist/03-images/symbols/patch.svg](../dist/03-images/symbols/patch.svg) | SVG artwork for patch. |
+| 43 | [dist/03-images/symbols/pencil.svg](../dist/03-images/symbols/pencil.svg) | SVG artwork for pencil. |
+| 44 | [dist/03-images/symbols/plan.svg](../dist/03-images/symbols/plan.svg) | SVG artwork for plan. |
+| 45 | [dist/03-images/symbols/plant.svg](../dist/03-images/symbols/plant.svg) | SVG artwork for plant. |
+| 46 | [dist/03-images/symbols/plantBox.svg](../dist/03-images/symbols/plantBox.svg) | SVG artwork for plant box. |
+| 47 | [dist/03-images/symbols/plantTall.svg](../dist/03-images/symbols/plantTall.svg) | SVG artwork for plant tall. |
+| 48 | [dist/03-images/symbols/rack.svg](../dist/03-images/symbols/rack.svg) | SVG artwork for rack. |
+| 49 | [dist/03-images/symbols/rackPlan.svg](../dist/03-images/symbols/rackPlan.svg) | SVG artwork for rack plan. |
+| 50 | [dist/03-images/symbols/redo.svg](../dist/03-images/symbols/redo.svg) | SVG artwork for redo. |
+| 51 | [dist/03-images/symbols/room.svg](../dist/03-images/symbols/room.svg) | SVG artwork for room. |
+| 52 | [dist/03-images/symbols/router.svg](../dist/03-images/symbols/router.svg) | SVG artwork for router. |
+| 53 | [dist/03-images/symbols/sampleFloor.svg](../dist/03-images/symbols/sampleFloor.svg) | SVG artwork for sample floor. |
+| 54 | [dist/03-images/symbols/sliders.svg](../dist/03-images/symbols/sliders.svg) | SVG artwork for sliders. |
+| 55 | [dist/03-images/symbols/sofa.svg](../dist/03-images/symbols/sofa.svg) | SVG artwork for sofa. |
+| 56 | [dist/03-images/symbols/sofaL.svg](../dist/03-images/symbols/sofaL.svg) | SVG artwork for sofa l. |
+| 57 | [dist/03-images/symbols/stairs.svg](../dist/03-images/symbols/stairs.svg) | SVG artwork for stairs. |
+| 58 | [dist/03-images/symbols/sun.svg](../dist/03-images/symbols/sun.svg) | SVG artwork for sun. |
+| 59 | [dist/03-images/symbols/switch.svg](../dist/03-images/symbols/switch.svg) | SVG artwork for switch. |
+| 60 | [dist/03-images/symbols/trash.svg](../dist/03-images/symbols/trash.svg) | SVG artwork for trash. |
+| 61 | [dist/03-images/symbols/undo.svg](../dist/03-images/symbols/undo.svg) | SVG artwork for undo. |
+| 62 | [dist/03-images/symbols/ups.svg](../dist/03-images/symbols/ups.svg) | SVG artwork for ups. |
+| 63 | [dist/03-images/symbols/wall.svg](../dist/03-images/symbols/wall.svg) | SVG artwork for wall. |
+| 64 | [dist/03-images/symbols/wasteBin.svg](../dist/03-images/symbols/wasteBin.svg) | SVG artwork for waste bin. |
+| 65 | [dist/03-images/symbols/window.svg](../dist/03-images/symbols/window.svg) | SVG artwork for window. |
+| 66 | [dist/03-images/symbols/save.svg](../dist/03-images/symbols/save.svg) | Floppy-disk icon for manual plan saving. |
+| 67 | [dist/03-images/symbols/line-tool.svg](../dist/03-images/symbols/line-tool.svg) | Straight-line drawing icon. |
+| 68 | [dist/03-images/symbols/circle-tool.svg](../dist/03-images/symbols/circle-tool.svg) | Unfilled circle drawing icon. |
+| 69 | [dist/03-images/symbols/curve-tool.svg](../dist/03-images/symbols/curve-tool.svg) | Single-curve drawing icon. |
+| 70 | [dist/03-images/symbols/tape-tool.svg](../dist/03-images/symbols/tape-tool.svg) | Retractable tape-measure icon. |
 
 The page loads library and geometry definitions first. The startup module loads the artwork and then initializes the editor. Add image files to `dist/03-images/` and update their references and
 this inventory when introducing new assets.
@@ -134,9 +115,9 @@ this inventory when introducing new assets.
   edit on the current floor. Add Shift to redo it. Escape cancels an active
   placement or gesture.
 
-| 76 | [dist/02-scripts/05-camera-view.js](../dist/02-scripts/05-camera-view.js) | Lazy WebGL camera preview generated from plan geometry. |
-| 77 | [dist/03-images/nodra-logo.png](../dist/03-images/nodra-logo.png) | Header logo extracted from the existing local Nodra VMS demo. |
-| 78 | [dist/02-scripts/06-i18n.js](../dist/02-scripts/06-i18n.js) | Persistent Persian/English interface localization; excludes SVG plan artwork and user content. |
+| 71 | [dist/02-scripts/05-camera-view.js](../dist/02-scripts/05-camera-view.js) | Lazy WebGL camera preview generated from plan geometry. |
+| 72 | [dist/03-images/nodra-logo.png](../dist/03-images/nodra-logo.png) | Compatibility path for the current Plan Designer logo. |
+| 73 | [dist/02-scripts/06-i18n.js](../dist/02-scripts/06-i18n.js) | Persistent Persian/English interface localization; excludes SVG plan artwork and user content. |
 
 ## Additional drawing controls
 
@@ -173,7 +154,6 @@ plan. Panning moves the viewport. During active placement or drawing, the
 editor also updates the pointer preview. Camera coverage depends on the camera
 settings, walls and the scaled outlines of columns.
 
-The root .gitattributes file preserves Linux line endings in 03-launchers/Start.sh across Git checkouts.
 
 The drawing toolbar shows icons with English hover labels. The network library includes printer.svg (printer), clientPC.svg (client workstation) and rackServer.svg (rack-mount server). These SVGs live in dist/03-images and can be placed as individual devices.
 
@@ -191,22 +171,14 @@ The editable default clear ceiling height is 2.8 m. This is a modeling default, 
 
 Dome offset defaults to 0 m and bullet offset defaults to 0.3 m. Tilt defaults to 20 degrees. Save commits ceilingHeight on the plan and ceilingOffset and tilt on the camera. Window sill and head heights are modeled as 0.9 and 2.1 m and furniture is simplified. This is a geometric preview.
 
-## Private network launcher
-Run 03-launchers/Start-LAN.bat. It chooses an available private IPv4 address and port 8787. To select explicitly: Start-LAN.bat 10.10.20.24 8787. Keep the console running. The URL printed is for other devices on the reachable LAN. Allow the bundled Node runtime on Private networks if prompted by Windows Firewall. Browser storage remains separate for each browser and origin.
-
-| No. | File | Purpose |
-| --- | --- | --- |
-| 79 | 02-tools/02-lan.cjs | Validates local private address and port and starts the server. |
-| 80 | 03-launchers/Start-LAN.bat | Windows LAN launcher using the bundled runtime. |
-
 ## Plan folders and recovery
 
 | No. | File | Purpose |
 | --- | --- | --- |
-| 81 | dist/02-scripts/07-archive.js | Portable drawings, folder naming, archive creation and restore validation. |
-| 82 | dist/02-scripts/fflate.js | Bundled offline ZIP codec, fflate 0.8.2. |
-| 83 | 01-docs/fflate-LICENSE.txt | ZIP codec license. |
-| 84 | 04-maps/ | Exported snapshot and extracted drawings from the local editor. |
+| 74 | dist/02-scripts/07-archive.js | Portable drawings, folder naming, archive creation and restore validation. |
+| 75 | dist/02-scripts/fflate.js | Bundled offline ZIP codec, fflate 0.8.2. |
+| 76 | 01-docs/licenses/fflate-LICENSE.txt | ZIP codec license. |
+| 77 | 04-maps/ | Exported snapshot and extracted drawings from the local editor. |
 
 Open Edit Building Plans to assign a building, floor and plan name, then save the row. Existing plans use Main Building by default. Download ZIP backup includes every plan from the current browser. Extract it to browse Plans/Buildings/<building>/Floors/<floor>/<plan>/. Each folder contains a standalone SVG drawing and an ASCII R12 DXF. In CAD, use metres (one drawing unit = one metre). DXF includes wall and window lines, drawn shapes, text, and labeled equipment and furnishing locations. SVG includes the rendered symbols and the sample background.
 
@@ -214,4 +186,9 @@ Restore backup accepts the original ZIP and replaces the browser's plans after c
 
 | No. | File | Purpose |
 | --- | --- | --- |
-| 85 | Agent.md | Project handoff, archive workflow, verification and Git history. |
+| 78 | [Handoff.md](Handoff.md) | Project handoff, archive workflow, verification and Git history. |
+| 79 | [Container manager](../05-container-management/Manual.md) | Installation and operations. |
+| 80 | [Docker recovery](../05-container-management/DOCKER.md) | Deployment and data recovery. |
+| 81 | [Map archives](../04-maps/archives/) | Original ZIP exports. |
+| 82 | [Server](../server/) | API, authentication, database, snapshots and backups. |
+| 83 | [Plan Designer logo](../dist/03-images/nodra-plan-designer-logo.png) | Logo for the editor header, account screen, and browser tab. |

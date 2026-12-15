@@ -216,8 +216,8 @@ body.light .cameraViewButton,body.light .camera3d .planSave{color:#fff}
 
 .camera3dStage canvas{cursor:grab;touch-action:none}
 .camera3dStage canvas.looking{cursor:grabbing}
-header .brand{width:120px;height:auto;background:#000;object-fit:contain}
-@media(max-width:680px){header .brand{width:93px}}
+header .brand{width:60px;height:60px;object-fit:contain}
+@media(max-width:680px){header .brand{width:46px;height:46px}}
 
 #rotateWall[hidden]{display:none}
 

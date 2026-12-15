@@ -1,5 +1,9 @@
 # EITC Floor Planner work log
 
+2026-12-15: New databases seed the initial administrator. Verified with isolated PostgreSQL tables: no session until password replacement, seven rejected, eight accepted, temporary password invalidated and new login successful. Verified live login form after restart.
+
+2026-12-15: Applied the eight-character account password minimum in authentication and user management. Verified rejection at 7 and 257, acceptance at 8, 9 and 256, and the running setup form's eight-character prompt. Initial administrator provisioning pending resolution of the shorter supplied password.
+
 ## Project history
 
 The Git history available on 2026-12-02 has two revisions. The entries below
@@ -234,3 +238,21 @@ Implemented building/floor/plan naming and offline ZIP export and restore. Saved
 
 Planned: create a root Agent.md with the project history, archive workflow, verification results and GitHub push convention.
 Completed: added and verified the root Agent.md handoff report. The report updates are local.
+
+## 2026-12-15 | Project layout
+
+Planned: group documentation, map archives and SVG assets; verify paths and service responses.
+
+Completed: grouped the handoff, license, recovery guide, ZIP and symbols. Verified HTTP responses against the checkout for the page, startup module and all 57 SVG files. Marked untracked Node binaries in the inventory.
+
+Completed: updated account branding and both legacy logo files. Verified the new logo in the browser on the administrator setup screen and matched all three served PNGs against the supplied file.
+
+## 2026-12-15 | Docker only
+
+Planned: retire standalone launchers and the CMD wrapper.
+
+Completed: removed standalone Windows, LAN and Linux launchers and CMD wrapper. Direct Nodra.ps1 start confirmed all four services running; HTTP 200 and git diff --check passed.
+
+## 2026-12-15 · Login branding and administrator provisioning
+
+Planned: use a larger transparent logo and provision the administrator through the container instead of the login page.
