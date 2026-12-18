@@ -151,7 +151,15 @@ function arcPoints(a,b,handle){
  if(Math.abs(h)<.1)return [[a.x,a.y],[b.x,b.y]];
  const offset=(h*h-length*length/4)/(2*h);
  const x=mx+nx*offset,y=my+ny*offset;
- return circularPoints(x,y,Math.hypot(a.x-x,a.y-y),Math.atan2(a.y-y,a.x-x),-4*Math.atan2(h,length/2));
+ const points=circularPoints(x,y,Math.hypot(a.x-x,a.y-y),Math.atan2(a.y-y,a.x-x),-4*Math.atan2(h,length/2));
+ points[0]=[a.x,a.y];
+ points[points.length-1]=[b.x,b.y];
+ return points;
+}
+function drawingStroke(item,active){
+ const width=Number.isFinite(item.strokeWidth)&&item.strokeWidth>=.3&&item.strokeWidth<=18?item.strokeWidth:5.6;
+ const color=active?'var(--mint)':/^#[0-9a-f]{6}$/i.test(item.color)?item.color:'var(--wall)';
+ return 'stroke="'+color+'" stroke-width="'+width+'"';
 }
 function shapeStroke(points,attributes){
  return '<polyline points="'+points.map(point=>point.join(',')).join(' ')+'" fill="none" stroke-linecap="round" stroke-linejoin="round" '+attributes+'/>';
@@ -195,7 +203,7 @@ function annotationMark(item,active){
  if(item.type==='shape'){
   const points=item.points.map(([x,y])=>[item.x+x,item.y+y]);
   return '<g data-item="'+item.id+'"><title>Shape</title>'+
-   shapeStroke(points,'stroke="'+(active?'var(--mint)':'var(--wall)')+'" stroke-width="5.6"')+
+   shapeStroke(points,drawingStroke(item,active))+
    shapeStroke(points,'stroke="transparent" stroke-width="13" vector-effect="non-scaling-stroke"')+'</g>';
  }
  const color=/^#[0-9a-f]{6}$/i.test(item.color)?item.color:'var(--ink)';
@@ -255,6 +263,32 @@ function hostEdges(host){
   return [{...edge,from,to:distance/total}];
  });
 }
+function measurementExtension(pointer,hosts,scale){
+ const tolerance=8/scale,reach=90/scale;
+ let best=null,bestScore=Infinity;
+ for(const host of hosts){
+  const edges=hostEdges(host);
+  for(const [index,edge] of edges.entries()){
+   const dx=edge.u-edge.x,dy=edge.v-edge.y,length=Math.hypot(dx,dy);
+   if(length<1e-8)continue;
+   const vx=dx/length,vy=dy/length;
+   const along=(pointer.x-edge.x)*vx+(pointer.y-edge.y)*vy;
+   const side=Math.abs((pointer.x-edge.x)*vy-(pointer.y-edge.y)*vx);
+   if(side>tolerance||along< -reach||along>length+reach)continue;
+   const first=along<=length/2;
+   if(host.type==='shape'&&(first?index!==0:index!==edges.length-1))continue;
+   const endpoint=first?{x:edge.x,y:edge.y}:{x:edge.u,y:edge.v};
+   const direction=first?-1:1;
+   const beyond=Math.max(0,-along,along-length);
+   const score=side+beyond*.12;
+   if(score>=bestScore)continue;
+   bestScore=score;
+   best={from:endpoint,to:{x:endpoint.x+direction*vx*reach,y:endpoint.y+direction*vy*reach},
+    point:{x:edge.x+vx*along,y:edge.y+vy*along}};
+  }
+ }
+ return best;
+}
 function hostSection(host,from,to){
  return hostEdges(host).flatMap(edge=>{
   const a=Math.max(from,edge.from),b=Math.min(to,edge.to);
@@ -313,6 +347,7 @@ function roomFaces(edges){
      Math.max(a.y,a.v)+tolerance<Math.min(b.y,b.v)||Math.max(b.y,b.v)+tolerance<Math.min(a.y,a.v))continue;
   const det=a.dx*b.dy-a.dy*b.dx;
   if(Math.abs(det)>1e-8){
+   if([[a.x,a.y],[a.u,a.v]].some(([x,y])=>Math.hypot(x-b.x,y-b.y)<1e-7||Math.hypot(x-b.u,y-b.v)<1e-7))continue;
    const x=b.x-a.x,y=b.y-a.y;
    const t=(x*b.dy-y*b.dx)/det,s=(x*a.dy-y*a.dx)/det;
    if(t>0&&t<1&&s>0&&s<1){a.cuts.push(t);b.cuts.push(s)}

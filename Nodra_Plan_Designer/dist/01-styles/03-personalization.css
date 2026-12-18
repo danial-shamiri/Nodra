@@ -1,0 +1,70 @@
+@font-face{font-family:Cairo;src:url(../04-fonts/cairo.ttf) format("truetype");font-weight:200 1000;font-display:swap}
+@font-face{font-family:Changa;src:url(../04-fonts/changa.ttf) format("truetype");font-weight:200 800;font-display:swap}
+@font-face{font-family:"IBM Plex Sans Arabic";src:url(../04-fonts/ibmplexsansarabic.ttf) format("truetype");font-display:swap}
+@font-face{font-family:Estedad;src:url(../04-fonts/estedad.ttf) format("truetype");font-display:swap}
+
+[data-ui-font=vazir]{--ui-font:Vazir,Tahoma,sans-serif}
+[data-ui-font=tahoma]{--ui-font:Tahoma,Vazir,sans-serif}
+[data-ui-font=system]{--ui-font:system-ui,Vazir,sans-serif}
+[data-ui-font=cairo]{--ui-font:Cairo,Vazir,sans-serif}
+[data-ui-font=changa]{--ui-font:Changa,Vazir,sans-serif}
+[data-ui-font=ibm]{--ui-font:"IBM Plex Sans Arabic",Vazir,sans-serif}
+[data-ui-font=estedad]{--ui-font:Estedad,Vazir,sans-serif}
+
+/* The swatches and the editor use the same surface and accent pairs. */
+:is([data-color-theme=turquoise],[data-palette=turquoise]){--palette-surface:#111f23;--palette-accent:#78e3cc;--palette-light-accent:#007f6d}
+:is([data-color-theme=petrol],[data-palette=petrol]){--palette-surface:#14262d;--palette-accent:#77a5a9;--palette-light-accent:#365e68}
+:is([data-color-theme=blue],[data-palette=blue]){--palette-surface:#141f35;--palette-accent:#8fbef9;--palette-light-accent:#315d9b}
+:is([data-color-theme=orange],[data-palette=orange]){--palette-surface:#261e18;--palette-accent:#f4bd72;--palette-light-accent:#93550c}
+:is([data-color-theme=purple],[data-palette=purple]){--palette-surface:#211b31;--palette-accent:#b8a0e9;--palette-light-accent:#6a459e}
+:is([data-color-theme=green],[data-palette=green]){--palette-surface:#14251d;--palette-accent:#80d2b5;--palette-light-accent:#27684c}
+
+body[data-color-theme]:not([data-color-theme=turquoise]):not(.light){
+ --card:var(--palette-surface);
+ --mint:var(--palette-accent);
+ --bg:color-mix(in srgb,var(--card),black 34%);
+ --canvas:color-mix(in srgb,var(--card),black 12%);
+ --inset:color-mix(in srgb,var(--card),var(--mint) 6%);
+ --line:color-mix(in srgb,var(--card),var(--mint) 22%);
+ --dot:color-mix(in srgb,var(--canvas),var(--mint) 35%);
+ --tint:color-mix(in srgb,var(--card),var(--mint) 15%);
+ --slab:color-mix(in srgb,var(--canvas),var(--mint) 9%);
+}
+body.light[data-color-theme]:not([data-color-theme=turquoise]){
+ --mint:var(--palette-light-accent);
+ --card:color-mix(in srgb,white,var(--mint) 3%);
+ --bg:color-mix(in srgb,white,var(--mint) 8%);
+ --canvas:color-mix(in srgb,white,var(--mint) 5%);
+ --inset:color-mix(in srgb,white,var(--mint) 7%);
+ --line:color-mix(in srgb,white,var(--mint) 22%);
+ --dot:color-mix(in srgb,white,var(--mint) 32%);
+ --tint:color-mix(in srgb,white,var(--mint) 15%);
+ --slab:color-mix(in srgb,white,var(--mint) 11%);
+}
+
+.personalization{width:min(560px,calc(100vw - 24px));max-height:calc(100dvh - 24px);padding:0;overflow:auto}
+.personalization>form{display:block;margin:0}
+.personalizationHead,.personalizationActions{display:flex;align-items:center;gap:12px;padding:14px 20px}
+.personalizationHead{justify-content:space-between;border-bottom:1px solid var(--line)}
+.personalizationHead .personalizationClose{background:none;border-color:transparent;font-size:1.375rem;line-height:1}
+.personalizationContent{display:grid;gap:12px;padding:16px 20px}
+.personalizationTypography{display:grid;grid-template-columns:minmax(0,1fr) minmax(4.5rem,22%);gap:12px}
+.personalizationTypography select{min-height:40px}
+.personalizationSample{padding:10px;text-align:center;border-radius:8px;background:var(--inset);font-family:var(--ui-font)}
+.personalizationThemes{min-inline-size:0;margin:6px 0 0;padding:10px 0 0;border:0;border-top:1px solid var(--line)}
+.personalizationThemes legend{padding-inline-end:8px;font-weight:700}
+.personalizationGrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.personalizationGrid .personalizationOption{position:relative;display:grid;gap:5px;padding:8px;cursor:pointer;text-align:center;color:var(--ink);border:1px solid var(--line);border-radius:9px}
+.personalizationOption input{position:absolute;inset:0;opacity:0;cursor:pointer;margin:0;height:100%}
+.personalizationOption:has(input:checked){border-color:var(--mint);box-shadow:inset 0 0 0 1px var(--mint)}
+.personalizationOption:has(input:focus-visible){outline:2px solid var(--mint);outline-offset:3px}
+.personalizationSwatch{display:flex;align-items:end;justify-content:end;min-height:44px;padding:6px;background:var(--palette-surface);border:1px solid color-mix(in srgb,var(--palette-surface),var(--palette-accent) 18%);border-radius:6px}
+.personalizationAccent{width:37%;height:9px;background:var(--palette-accent);border-radius:4px}
+.personalizationCheck{display:none;position:absolute;inset-block-start:5px;inset-inline-end:5px;border-radius:50%;width:18px;height:18px;line-height:18px;background:var(--mint);color:var(--bg)}
+.personalizationOption:has(input:checked) .personalizationCheck{display:block}
+.personalizationActions{justify-content:flex-end;border-top:1px solid var(--line)}
+.personalizationActions button{min-width:5rem;min-height:36px}
+@media(max-width:430px){
+ .personalizationContent,.personalizationHead,.personalizationActions{padding-inline:12px}
+ .personalizationGrid{grid-template-columns:repeat(2,minmax(0,1fr))}
+}

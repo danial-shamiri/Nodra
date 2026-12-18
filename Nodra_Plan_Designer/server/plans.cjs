@@ -1,5 +1,6 @@
 const fs=require('node:fs');
 const {transaction,check,name,allow,audit,partitions}=require('./db.cjs');
+const {initializeExports,backfillExports,storePlanExport}=require('./plan-exports.cjs');
 const validId=value=>typeof value==='string'&&/^[\w-]{1,90}$/.test(value)&&!(value in Object.prototype);
 const number=Number.isFinite;
 const kinds=new Set('camera dome rack ap switch router printer clientPC rackServer desk deskL executiveDesk diningTable chair armchair sofa sofaL plant plantTall plantBox wasteBin cabinet rackPlan door window stairs column meeting4 meeting5 meeting6 meeting7 meeting8 shape text'.split(' '));
@@ -12,7 +13,7 @@ async function listPlans(client,can){
  const docs=await client.query(`SELECT document,plan_id FROM plan_revisions JOIN plans ON plans.id=plan_id AND plans.version=plan_revisions.version
  WHERE plan_id=ANY($1::uuid[])`,[visible.map(row=>row.plan_id)]);
  return visible.map(row=>({...row,document:docs.rows.find(doc=>doc.plan_id===row.plan_id).document,
-  editable:can('plan.edit',row),removable:can('plan.delete',row)}));
+  editable:can('plan.edit',row),removable:can('plan.delete',row),downloadable:can('plan.export',row)}));
 }
 function validate(key,doc){
  check(validId(key)&&doc&&Array.isArray(doc.walls)&&Array.isArray(doc.items));
@@ -29,6 +30,7 @@ function validate(key,doc){
   if(item.glazing)check(Array.isArray(item.glazing)&&item.glazing.every(pair=>Array.isArray(pair)&&pair.length===2&&pair.every(number)));
   if(item.technical)check(Object.values(item.technical).every(value=>typeof value==='string'||number(value)));
   if(item.color)check(/^#[0-9a-f]{6}$/i.test(item.color));
+  if(item.strokeWidth!==undefined)check(number(item.strokeWidth)&&item.strokeWidth>=.3&&item.strokeWidth<=18);
  }
  for(const wall of doc.walls){
   check(number(wall.u)&&number(wall.v)&&!wall.type);
@@ -57,10 +59,11 @@ async function savePlan(client,user,can,{key,document:doc,version}){
  if(previous)allow(can('plan.edit',previous)&&can('plan.view',previous));
  if(moved)allow(can('plan.create'));
  check((previous?.version??0)===version,409,'نسخهٔ پلان تغییر کرده؛ برای جلوگیری از بازنویسی، ذخیره متوقف شد.');
- let floorId=previous?.floor_id;
+ let floorId=previous?.floor_id,buildingId=previous?.building_id;
  if(moved){
   const result=await client.query(`INSERT INTO buildings(name) VALUES($1) ON CONFLICT(name) DO UPDATE SET name=EXCLUDED.name RETURNING id`,[building]);
-  floorId=(await client.query(`INSERT INTO floors(building_id,name) VALUES($1,$2) ON CONFLICT(building_id,name) DO UPDATE SET name=EXCLUDED.name RETURNING id`,[result.rows[0].id,storey])).rows[0].id;
+  buildingId=result.rows[0].id;
+  floorId=(await client.query(`INSERT INTO floors(building_id,name) VALUES($1,$2) ON CONFLICT(building_id,name) DO UPDATE SET name=EXCLUDED.name RETURNING id`,[buildingId,storey])).rows[0].id;
  }
  Object.assign(doc,{name:title,building,storey});
  const values=[key,floorId,title,doc.ceilingHeight,!!doc.sample];
@@ -69,8 +72,11 @@ async function savePlan(client,user,can,{key,document:doc,version}){
  const plan=saved.rows[0];
  await indexPlan(client,plan.id,doc);
  await client.query('INSERT INTO plan_revisions(plan_id,version,document,saved_by) VALUES($1,$2,$3,$4)',[plan.id,plan.version,doc,user]);
+ await storePlanExport(client,{...plan,legacy_id:key,document:doc});
  await audit(client,user,previous?'plan.update':'plan.create',key);
- return {...plan,key};
+ const resource={plan_id:plan.id,building_id:buildingId,floor_id:floorId};
+ return {...plan,key,editable:can('plan.view',resource)&&can('plan.edit',resource),
+  downloadable:can('plan.view',resource)&&can('plan.export',resource),removable:can('plan.delete',resource)};
 }
 async function indexPlan(client,planId,doc){
  await client.query('DELETE FROM plan_elements WHERE plan_id=$1',[planId]);
@@ -99,13 +105,18 @@ async function indexPlan(client,planId,doc){
 async function initialize(){
  await transaction(async client=>{
   await client.query('SELECT pg_advisory_xact_lock(4808788)');
-  if(!(await client.query("SELECT to_regclass('public.plans') AS existing")).rows[0].existing){
+  const fresh=!(await client.query("SELECT to_regclass('public.plans') AS existing")).rows[0].existing;
+  if(fresh){
    await client.query(fs.readFileSync(__dirname+'/schema.sql','utf8'));
+  }
+  await initializeExports(client);
+  if(fresh){
    await require('./auth.cjs').provisionAdmin(client);
    const backup=JSON.parse(fs.readFileSync(__dirname+'/../04-maps/Plans/backup.json','utf8'));
    for(const [key,document] of Object.entries(backup.plans))await savePlan(client,null,()=>true,{key,document,version:0});
   }
   await partitions(client);
+  await backfillExports(client);
  });
 }
 module.exports={initialize,listPlans,savePlan,locationSql};

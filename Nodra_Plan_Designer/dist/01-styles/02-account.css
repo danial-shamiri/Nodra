@@ -1,11 +1,11 @@
 body[inert] header,body[inert] main{visibility:hidden}
 main.entry{width:100%;max-width:none;display:grid;place-items:center;min-height:100dvh;padding:24px;background:radial-gradient(ellipse at top,#173639,transparent 68%),var(--bg)}
-.portal{font:15px Vazir,Tahoma,sans-serif;background:var(--card);color:var(--ink);border:1px solid var(--line);padding:26px;border-radius:20px;text-align:start}
+.portal{font:0.9375rem Vazir,Tahoma,sans-serif;background:var(--card);color:var(--ink);border:1px solid var(--line);padding:26px;border-radius:20px;text-align:start}
 form.portal{width:min(400px,90vw);display:grid;gap:16px;box-shadow:0 22px 70px #0003}
 .portal h1,.portal h2,.portal h3,.portal p{margin:0}
-.portal h1,.portal h2{font-size:21px}
-.portal h3{font-size:16px;margin-top:18px}
-.portal p{color:var(--muted);font-size:14px;line-height:1.9}
+.portal h1,.portal h2{font-size:1.3125rem}
+.portal h3{font-size:1rem;margin-top:18px}
+.portal p{color:var(--muted);font-size:0.875rem;line-height:1.9}
 .portal>img{height:92px;width:92px;max-width:100%;object-fit:contain;justify-self:center}
 dialog.portal{width:min(820px,95vw);max-height:90dvh;overflow:auto}
 dialog.portal::backdrop{background:#020b0dc7}
@@ -17,15 +17,71 @@ dialog.portal::backdrop{background:#020b0dc7}
 .portal button:hover{border-color:var(--mint)}
 .portal .primary:hover,.portal .active:hover{background:var(--mint);opacity:.88}
 .portal form{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr));gap:16px;align-items:end;margin:16px 0}
-.portal label{display:grid;gap:6px;color:var(--muted);font-size:14px}
+.portal label{display:grid;gap:6px;color:var(--muted);font-size:0.875rem}
 .portal :is(input,select){padding:8px 12px;color:var(--ink);font:inherit;border:1px solid var(--line);background:var(--inset);border-radius:9px;width:100%;min-width:0}
 .portal label:has(input[type=checkbox]){display:flex;align-items:center;gap:10px;min-height:40px}
 .portal input[type=checkbox]{width:18px;height:18px;accent-color:var(--mint)}
-.portal .notice{color:var(--cam);font-size:13px}
+.portal .notice{color:var(--cam);font-size:0.8125rem}
 .portal .notice:empty{display:none}
 .portal section{padding-top:16px}
 .portal section img{display:block;max-width:100%;max-height:300px;margin:12px auto}
 .readOnly :is(#designTools,#side,#map){pointer-events:none;opacity:.78}
 #exportArchive,[hidden]{display:none!important}
 .archiveActions{flex-wrap:wrap}
-@media(max-width:780px){header :is(.crumb,.avatar,.divider){display:none}.accountActions button{font-size:12px;padding:6px}.portal{padding:16px}}
+@media(max-width:780px){header :is(.crumb,.avatar,.divider){display:none}.accountActions button{font-size:0.75rem;padding:6px}.portal{padding:16px}}
+body{--ui-font:Vazir,Tahoma,sans-serif;font-family:var(--ui-font)}
+body[data-ui-font=tahoma]{--ui-font:Tahoma,Vazir,sans-serif}
+body[data-ui-font=system]{--ui-font:system-ui,Vazir,sans-serif}
+.portal,#map,.roomLabel,.dimText{font-family:var(--ui-font)}
+.headerCardWrap{position:relative;flex:none;line-height:1}
+header .profileTrigger{display:inline-grid;padding:0;overflow:hidden;font:inherit}
+.profileTrigger img,.profilePreview img{width:100%;height:100%;object-fit:cover;display:block}
+.profileTrigger[aria-expanded=true]{border-color:var(--mint);box-shadow:0 0 0 2px var(--tint)}
+.headerCard{position:absolute;z-index:25;inset-inline-end:0;inset-block-start:calc(100% + 12px);width:min(308px,calc(100vw - 36px));padding:12px;display:grid;gap:10px;border-radius:14px;line-height:1.55;box-shadow:0 18px 40px #0006}
+.accountIdentity{display:flex;align-items:center;gap:11px;padding:5px 4px 11px;border-bottom:1px solid var(--line)}
+.accountIdentity>div{min-width:0}
+header .accountPortrait{display:inline-grid;width:44px;height:44px;flex:none;overflow:hidden}
+.accountPortrait img{width:100%;height:100%;object-fit:cover}
+.accountName,.accountHandle{overflow-wrap:anywhere}
+.accountName{display:block;font-size:1rem}
+.accountHandle{display:block;color:var(--muted);font-size:0.75rem}
+.accountRows{display:grid;gap:5px}
+.headerCard .accountRow{display:flex;align-items:center;gap:10px;width:100%;min-height:42px;padding:6px 8px;border:0;text-align:start;font-size:.8125rem;font-weight:600}
+.headerCard .accountRow:hover{background:var(--tint)}
+.accountRowLabel{min-width:0}
+.accountActionIcon{display:grid;place-items:center;width:28px;height:28px;flex:none;border-radius:7px;background:var(--tint);color:var(--mint)}
+.accountRow .icon{width:17px;height:17px}
+.accountArrow,.accountSwitchTrack{margin-inline-start:auto;flex:none}
+.accountArrow{display:flex;color:var(--muted)}
+html[dir=ltr] .accountArrow{transform:scaleX(-1)}
+.accountSwitchTrack{position:relative;width:34px;height:19px;border:1px solid var(--line);border-radius:20px;background:var(--card)}
+.accountSwitchTrack::after{content:'';position:absolute;inset-block-start:3px;inset-inline-start:3px;width:11px;height:11px;border-radius:50%;background:var(--muted)}
+.accountRow[aria-checked=true] .accountSwitchTrack{background:var(--tint);border-color:var(--mint)}
+.accountRow[aria-checked=true] .accountSwitchTrack::after{inset-inline-start:18px;background:var(--mint)}
+.accountFooter{border-top:1px solid var(--line);padding-top:6px}
+.headerCard .accountFooter .accountRow{color:light-dark(#9c3e34,#efa69a);background:transparent}
+.headerCard .accountFooter .accountRow:hover{background:color-mix(in srgb,currentColor 10%,transparent)}
+.accountFooter .accountActionIcon{color:inherit;background:color-mix(in srgb,currentColor 10%,transparent)}
+dialog.profileDialog{width:min(540px,calc(100vw - 28px))}
+.profileDialog form{margin-bottom:0}
+.profilePhotoRow{grid-column:1/-1;display:flex;gap:14px;align-items:center}
+.profilePhotoRow>div:last-child{min-width:0;flex:1}
+.profilePhotoRow button{margin-block-start:6px}
+.profilePhotoActions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.profilePhotoActions button{margin-block-start:0}
+.profilePhotoActions .notice{flex-basis:100%}
+.profilePhotoActions .square{padding:0}
+.defaultProfileIcon{width:85%;height:85%;display:block}
+.profilePhone{min-inline-size:0;margin:0;padding:0;border:0}
+.profilePhone legend{padding:0;margin-block-end:6px;color:var(--muted);font-size:.875rem}
+.profilePhoneFields{display:grid;grid-template-columns:auto 3.2em minmax(0,1fr);align-items:center;gap:6px}
+.profilePhoneFields input{min-width:0}
+.profilePhoneFields input:first-of-type{padding-inline:6px}
+.profilePhoneFields>span{color:var(--mint);font-weight:700}
+.profileDialog input::placeholder{color:var(--muted);opacity:.56;transition:opacity .2s ease}
+.profileDialog input:focus::placeholder{opacity:.3}
+.profilePreview{width:72px;height:72px;overflow:hidden;flex:none;font:inherit}
+@media(max-width:780px){
+ header{height:auto;min-height:66px;gap:7px;flex-wrap:wrap;padding-block:8px}
+ header .brand{width:60px}
+}

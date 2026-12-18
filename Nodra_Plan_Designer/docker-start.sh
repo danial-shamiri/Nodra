@@ -1,6 +1,9 @@
 #!/bin/sh
 set -eu
 mkdir -p /run/sshd
+if [ -n "${PLAN_EXPORT_DIR:-}" ]; then
+  install -d -m 700 -o node -g node "$PLAN_EXPORT_DIR"
+fi
 if [ -s /keys/ssh-account ]; then
   chpasswd -e < /keys/ssh-account
   /usr/sbin/sshd -h /keys/ssh_host_ed25519_key -h /keys/ssh_host_rsa_key -h /keys/ssh_host_ecdsa_key -o PermitRootLogin=no -o PasswordAuthentication=yes -o AllowUsers=d.shamiri

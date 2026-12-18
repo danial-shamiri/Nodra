@@ -20,6 +20,7 @@ services:
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - keys:/keys:ro
+      - plan_exports:/var/lib/nodra/plan-exports:ro
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "pg_isready", "-U", "postgres", "-d", "nodra_plan_designer"]
@@ -28,6 +29,15 @@ services:
       retries: 15
   plan-designer:
     <<: *runtime
+    environment:
+      PGHOST: db
+      PGDATABASE: ${NODRA_DATABASE:-nodra_plan_designer}
+      PGUSER: designer
+      PLAN_EXPORT_DIR: /var/lib/nodra/plan-exports
+    volumes:
+      - workspace:/workspace
+      - keys:/keys:ro
+      - plan_exports:/var/lib/nodra/plan-exports
     command: ["sh", "docker-start.sh"]
     depends_on:
       db: {condition: service_healthy}
@@ -62,6 +72,8 @@ services:
       plan-designer: {condition: service_healthy}
     restart: unless-stopped
 volumes:
+  plan_exports:
+    name: ${NODRA_PREFIX:-nodra_plan_designer}_plan_exports
   workspace:
     external: true
     name: ${NODRA_PREFIX:-nodra_plan_designer}_workspace

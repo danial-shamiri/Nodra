@@ -1,3 +1,5 @@
+import {installAccountMenus} from './09-account-menus.js';
+
 async function api(route,body){
  const response=await fetch('/api/'+route,{cache:'no-store',...(body?{method:'POST',headers:{'Content-Type':'application/json','X-Nodra':'1'},body:JSON.stringify(body)}:{})});
  const value=await response.json();
@@ -92,9 +94,6 @@ async function start(){
   return false;
  }
  const header=document.querySelector('header');
- const avatar=header.querySelector('.avatar');
- avatar.textContent=session.user.display_name.slice(0,2);
- avatar.title=session.user.display_name;
  const actions=node('div',null,'accountActions');
  const logout=button('خروج',async()=>{
   if(window.unsaved&&!confirm('تغییرات ذخیره‌نشده باقی مانده است. خارج می‌شوید؟'))return;
@@ -103,11 +102,11 @@ async function start(){
   location.reload();
  });
  if(session.admin||session.audit||session.cameraAccess)actions.append(button('مدیریت',()=>manage(session)));
- actions.append(logout);
- header.querySelector('.grow').after(actions);
+ if(actions.childElementCount)header.querySelector('.grow').after(actions);
  window.preference=values=>api('preferences',values).catch(error=>alert(error.message));
  if(session.prefs.language==='en')document.querySelector('#language').click();
  document.body.classList.toggle('light',session.prefs.theme==='light');
+ installAccountMenus(header,session,{api,node,button,field,select,submit,logout});
  if(!session.plans.length){
   const main=document.querySelector('main');
   main.replaceChildren(node('p','پلانی برای نمایش در دسترس نیست.'));
@@ -122,14 +121,18 @@ async function start(){
  window.nodra=session;
  return true;
 }
-const permNames={'plan.view':'مشاهده پلان','plan.edit':'ویرایش پلان','plan.create':'ایجاد و انتقال پلان','plan.delete':'حذف پلان','users.manage':'مدیریت کاربران','camera.manage':'تنظیم دوربین','snapshot.view':'مشاهده تصویر','audit.view':'مشاهده رویدادها'};
+const permNames={'plan.view':'مشاهده پلان','plan.export':'دانلود پلان','plan.edit':'ویرایش پلان','plan.create':'ایجاد و انتقال پلان','plan.delete':'حذف پلان','users.manage':'مدیریت کاربران','camera.manage':'تنظیم دوربین','snapshot.view':'مشاهده تصویر','audit.view':'مشاهده رویدادها'};
 async function manage(session){
  const dialog=node('dialog',null,'portal'),tabs=node('nav'),panel=node('section');
  dialog.dir='rtl';
  dialog.setAttribute('data-user-content','');
  dialog.onclose=()=>dialog.remove();
  const head=node('div',null,'portalHead');
- head.append(node('h2','مدیریت'),button('بستن',()=>dialog.close()));
+ const close=button('×',()=>dialog.close());
+ close.className='square iconDanger';
+ close.setAttribute('aria-label','بستن');
+ close.title='بستن';
+ head.append(node('h2','مدیریت'),close);
  dialog.append(head,tabs,panel);
  document.body.append(dialog);
  dialog.showModal();

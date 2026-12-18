@@ -256,3 +256,21 @@ Completed: removed standalone Windows, LAN and Linux launchers and CMD wrapper. 
 ## 2026-12-15 · Login branding and administrator provisioning
 
 Planned: use a larger transparent logo and provision the administrator through the container instead of the login page.
+
+## Personalization dialog
+
+Planned: add bilingual font, size, and six-palette settings with account persistence.
+
+Completed: implemented Persian and English personalization with seven font choices, six text sizes and six color palettes. Preferences are saved per account in PostgreSQL. Verified both languages, Apply, Cancel and reload persistence in the browser.
+
+## Server plan exports and account controls
+
+Planned: private server storage and scoped downloads for plan revisions, plus the profile and plan-list controls requested in review.
+
+Completed: added private ZIP storage, PostgreSQL export metadata, scoped download authorization, and the reviewed profile and plan-list controls. Verified server-side save, ZIP contents, anonymous and view-only denial, no-store, and both browser dialogs.
+
+## Settings preview and straight-wall joins
+
+Planned: preview palette changes until saved; simplify labels and snap straight walls to existing edges.
+
+Completed: renamed the appearance dialog Settings, used English font names, updated the sample and floor labels, previewed palettes live with rollback on close, and snapped new straight-wall endpoints to existing edges with flat stroke caps. Verified browser preview and rollback plus horizontal, diagonal and Shift-constrained join geometry.

@@ -192,3 +192,14 @@ Restore backup accepts the original ZIP and replaces the browser's plans after c
 | 81 | [Map archives](../04-maps/archives/) | Original ZIP exports. |
 | 82 | [Server](../server/) | API, authentication, database, snapshots and backups. |
 | 83 | [Plan Designer logo](../dist/03-images/nodra-plan-designer-logo.png) | Logo for the editor header, account screen, and browser tab. |
+| 84 | [Personalization styles](../dist/01-styles/03-personalization.css) | Typeface declarations, shared palette colors, and dialog styles. |
+| 85 | [Personalization dialog](../dist/02-scripts/10-personalization.js) | Bilingual font, size, and color controls with account persistence. |
+| 86 | [Bundled fonts](../dist/04-fonts/) | Vazir, Cairo, Changa, IBM Plex Sans Arabic, and Estedad, with license files for the newly added fonts. |
+
+## Server plan downloads
+
+PostgreSQL stores editable plan revisions in plan_revisions. The plan_exports table links each export to a plan and revision, with the relative file path, byte size, checksums, and creation time. The plan_exports Docker volume is mounted at /var/lib/nodra/plan-exports. The app writes archives and the database container mounts the volume read-only.
+
+The download button returns the latest saved revision as a ZIP with Plans/backup.json. Use the import button to restore it as a new plan. Access requires both plan.view and plan.export in the plan's scope. The built-in administrator role has both. The app sends plan responses with Cache-Control: no-store; the editor holds open plans and undo history in memory.
+
+Files can be regenerated from a restored database if the exports volume is missing. To copy all previously generated ZIPs as files, back up that volume separately.

@@ -1,6 +1,14 @@
 // Localize interface nodes only. Plan artwork and user-entered values stay intact.
 (()=>{
  const words={
+ 'منوی حساب کاربری':'Account menu','مدیریت حساب کاربری':'Manage account','خروج':'Log out',
+ 'حساب کاربری':'User account','حالت تیره':'Dark mode','خروج از حساب':'Sign out',
+ 'نام':'First name','نام خانوادگی':'Last name','شماره تماس':'Phone number','ایمیل':'Email',
+ 'عکس پروفایل':'Profile photo','انتخاب عکس پروفایل':'Choose profile photo','حذف عکس':'Remove photo','ذخیره تغییرات':'Save changes',
+ 'کد کشور':'Country code','شماره تلفن':'Phone number','شماره را با کد کشور وارد کنید.':'Enter the phone number with its country code.',
+ 'دانلود پلان':'Download plan',
+ 'شخصی‌سازی':'Customize','رنگ تم':'Theme','تیره':'Dark','روشن':'Light','فونت برنامه':'App font',
+ 'وزیر':'Vazir','تاهوما':'Tahoma','فونت سیستم':'System font','اعمال تنظیمات':'Apply settings',
  'ساختمان':'Building','طبقه':'Floor','پلان':'Plan','نام ساختمان':'Building name','نام طبقه':'Floor name',
  'دریافت پشتیبان ZIP':'Download ZIP backup','بازیابی پشتیبان':'Restore backup','فایل پشتیبان آماده شد.':'Backup ready.',
  'ساخت پشتیبان ناموفق بود.':'Could not create the backup.','پلان‌ها بازیابی شدند.':'Plans restored.',
@@ -46,7 +54,7 @@
   if(language!=='en')return source;
   const text=source.trim();
   let value=Object.hasOwn(words,text)?words[text]:undefined;
-  if(text==='ویرایشگر پلان | EITC')value='Floor Plan Editor | EITC';
+  if(text==='ویرایشگر پلان | Nodra')value='Floor Plan Editor | Nodra';
   if(value===undefined){
    const patterns=[
     [/^([۰-۹\d٫.٬,]+) متر$/ ,m=>digits(m[1])+' m'],
@@ -108,10 +116,11 @@
   function apply(){
    document.documentElement.lang=language;
    document.documentElement.dir=language==='en'?'ltr':'rtl';
-   button.textContent=language==='en'?'فارسی':'English';
+   button.textContent='EN/FA';
    button.title=language==='en'?'Switch to Persian':'Switch to English';
    button.setAttribute('aria-label',button.title);
    refresh();
+   document.dispatchEvent(new Event('nodra:language'));
   }
   button.onclick=()=>{
    language=language==='en'?'fa':'en';

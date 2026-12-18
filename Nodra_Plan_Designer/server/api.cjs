@@ -1,7 +1,9 @@
 const {transaction,check,allow,permissions,audit}=require('./db.cjs');
 const {listPlans,savePlan,locationSql}=require('./plans.cjs');
+const {readPlanExport}=require('./plan-exports.cjs');
 const {login,current,directory,updateDirectory}=require('./auth.cjs');
 const {cameras,configure}=require('./cameras.cjs');
+const {profile,updateProfile,fonts,fontSizes,colorThemes}=require('./profile.cjs');
 async function dispatch(client,request,response,route,body){
  const get=request.method==='GET';
  if(get&&route==='health'){
@@ -14,10 +16,19 @@ async function dispatch(client,request,response,route,body){
  if(!user&&get&&route==='session')return {user:null};
  check(user,401,'برای ادامه دوباره وارد شوید.');
  const can=await permissions(client,user.id);
+ if(get&&route.startsWith('plan-export/')){
+  const id=route.slice('plan-export/'.length);
+  check(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id),404);
+  const {rows:[target]}=await client.query(locationSql+' AND plans.id=$1 FOR SHARE OF plans',[id]);
+  check(target&&can('plan.view',target)&&can('plan.export',target),404);
+  const bytes=await readPlanExport(client,{...target,id:target.plan_id});
+  await audit(client,user.id,'plan.export',target.plan_id);
+  return {download:{bytes,filename:`plan-${target.plan_id}-v${target.version}.zip`}};
+ }
  if(get&&route==='session'){
-  const prefs=(await client.query('SELECT theme,language,last_plan_id FROM user_preferences WHERE user_id=$1',[user.id])).rows[0]||{};
+  const prefs=(await client.query('SELECT theme,language,last_plan_id,font,font_size,color_theme,line_width,line_color FROM user_preferences WHERE user_id=$1',[user.id])).rows[0]||{};
   const plans=await listPlans(client,can);
-  return {user,prefs,plans,create:can('plan.create')&&can('plan.view')&&can('plan.edit'),admin:can('users.manage'),audit:can('audit.view'),
+  return {user,prefs,plans,profile:await profile(client,user.id),create:can('plan.create')&&can('plan.view')&&can('plan.edit'),admin:can('users.manage'),audit:can('audit.view'),
    cameraAccess:can('camera.manage')||can('snapshot.view')||(await cameras(client,can)).length>0};
  }
  if(!get&&route==='logout'){
@@ -27,14 +38,25 @@ async function dispatch(client,request,response,route,body){
   return {ok:true};
  }
  if(!get&&route==='preferences'){
+  check(body.font===undefined||fonts.has(body.font));
+  check(body.font_size===undefined||fontSizes.has(body.font_size));
+  check(body.color_theme===undefined||colorThemes.has(body.color_theme));
+  check(body.line_width===undefined||Number.isFinite(body.line_width)&&body.line_width>=1&&body.line_width<=60);
+  check(body.line_color===undefined||typeof body.line_color==='string'&&(body.line_color===''||/^#[0-9a-f]{6}$/i.test(body.line_color)));
   if(body.last_plan_id){
    const target=(await client.query(locationSql+' AND plans.id=$1',[body.last_plan_id])).rows[0];
    allow(target&&can('plan.view',target));
   }
-  await client.query(`INSERT INTO user_preferences(user_id,theme,language,last_plan_id) VALUES($1,COALESCE($2,'dark'),COALESCE($3,'fa'),$4)
-   ON CONFLICT(user_id) DO UPDATE SET theme=COALESCE($2,user_preferences.theme),language=COALESCE($3,user_preferences.language),last_plan_id=COALESCE($4,user_preferences.last_plan_id)`,[user.id,body.theme,body.language,body.last_plan_id]);
+  await client.query(`INSERT INTO user_preferences(user_id,theme,language,last_plan_id,font,font_size,color_theme,line_width,line_color)
+   VALUES($1,COALESCE($2,'dark'),COALESCE($3,'fa'),$4,COALESCE($5,'vazir'),COALESCE($6,16),COALESCE($7,'turquoise'),COALESCE($8,18.7),COALESCE($9,''))
+   ON CONFLICT(user_id) DO UPDATE SET theme=COALESCE($2,user_preferences.theme),language=COALESCE($3,user_preferences.language),
+   last_plan_id=COALESCE($4,user_preferences.last_plan_id),font=COALESCE($5,user_preferences.font),
+   font_size=COALESCE($6,user_preferences.font_size),color_theme=COALESCE($7,user_preferences.color_theme),
+   line_width=COALESCE($8,user_preferences.line_width),line_color=COALESCE($9,user_preferences.line_color)`,
+   [user.id,body.theme,body.language,body.last_plan_id,body.font,body.font_size,body.color_theme,body.line_width,body.line_color]);
   return {ok:true};
  }
+ if(route==='profile')return get?profile(client,user.id):updateProfile(client,user.id,body);
  if(!get&&route==='plans'){
   check(Array.isArray(body.changes)&&body.changes.length>0&&body.changes.length<=500);
   const saved=[];
@@ -89,6 +111,12 @@ async function api(request,response){
   if(Buffer.isBuffer(result)){
    response.setHeader('Content-Type','image/jpeg');
    response.end(result);
+  }else if(result?.download){
+   const {bytes,filename}=result.download;
+   response.setHeader('Content-Type','application/zip');
+   response.setHeader('Content-Disposition',`attachment; filename="${filename}"`);
+   response.setHeader('Content-Length',bytes.length);
+   response.end(bytes);
   }else response.end(JSON.stringify(result));
  }catch(error){
   const status=error.status||(error.code==='23505'?409:/^(22|23)/.test(error.code)?400:500);

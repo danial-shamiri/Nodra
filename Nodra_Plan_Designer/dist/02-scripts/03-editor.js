@@ -24,8 +24,8 @@ const data=Object.fromEntries(session.plans.map(row=>[row.legacy_id,row.document
 let floor=(session.plans.find(row=>row.plan_id===session.prefs.last_plan_id)??session.plans[0]).legacy_id;
 let tool='select', selected=null, selectedCoverage=null, coverageOwner=null;
 let start=null, hover=null, measurement=null, gesture=null, libraryDrag=null, guideAxis=null;
-let arcChord=null, brushSize=1, measuredLine=null, rotatingWall=null;
-let windowStart=null, windowError='';
+let measureGuide=null, arcChord=null, brushSize=.5, measuredLine=null, rotatingWall=null;
+let windowStart=null;
 let zoomIndex=zoomLevels.indexOf(1), center={...origin}, pixelsPerUnit=1;
 let pending=Promise.resolve(), saving=0;
 const errors=new Map();
@@ -34,11 +34,10 @@ window.addEventListener('beforeunload',event=>{if(window.unsaved){event.preventD
 function locks(){
  const readOnly=!meta[floor].editable;
  document.body.classList.toggle('readOnly',readOnly);
- for(const id of ['#save','#undo','#redo','#managePlans'])$(id).disabled=readOnly&&!session.create;
+ $('#managePlans').disabled=readOnly&&!session.create&&!session.plans.some(row=>row.downloadable||row.removable);
  for(const id of ['#save','#undo','#redo'])$(id).disabled=readOnly;
  $('#addPlan').hidden=!session.create;
  $('#restoreArchive').hidden=!session.create;
- $('#exportArchive').hidden=true;
 }
 const historyByFloor={};
 const floorNames={'1':'طبقه اول','2':'طبقه دوم'};
@@ -71,7 +70,7 @@ function persist(key=floor){
   try{
    const result=await api('plans',{changes:[{key,document,version:meta[key]?.version??0}]});
    const saved=result.saved[0];
-   meta[key]={...meta[key],plan_id:saved.id,version:saved.version,editable:true};
+   meta[key]={...meta[key],plan_id:saved.id,version:saved.version,editable:saved.editable,downloadable:saved.downloadable,removable:saved.removable};
    errors.delete(key);
    return true;
   }catch(error){
@@ -102,19 +101,20 @@ function resetPointer(){
  arcChord=null;
  coverageOwner=null;
  windowStart=null;
- windowError='';
  selectedCoverage=null;
  if(gesture?.before)data[floor]=JSON.parse(gesture.before);
  gesture=null;
  start=null;
  hover=null;
  guideAxis=null;
+ measureGuide=null;
  measurement=null;
 }
 function choose(next){
  resetPointer();
+ $('#hint').textContent='';
  tool=next;
- if(placeables[next])selected=null;
+ if(placeables[next]||next==='erase')selected=null;
  render();
 }
 function device(type,pos,id=uid('i')){
@@ -164,11 +164,11 @@ function finishWindow(point){
  if(!candidate)return;
  const {opening,span}=candidate;
  if(wallLength(span)<.1){
-  windowError='برای پنجره دو نقطهٔ متفاوت انتخاب کن.';
+  $('#hint').textContent='برای پنجره دو نقطهٔ متفاوت انتخاب کن.';
   return;
  }
  if(plan().items.some(({opening:o})=>o?.wallId===opening.wallId&&o.from<opening.to&&o.to>opening.from)){
-  windowError='این بازه با پنجرهٔ دیگری هم‌پوشانی دارد.';
+  $('#hint').textContent='این بازه با پنجرهٔ دیگری هم‌پوشانی دارد.';
   return;
  }
  const before=snapshot();
@@ -271,8 +271,7 @@ function renderScene(){
  }
  const wallCursor=tool==='select'||tool==='hand'?' style="cursor:'+(gesture?.kind==='move'?'grabbing':'grab')+'"':'';
  for(const w of p.walls){
-  const color=w.id===selected?'var(--mint)':'var(--wall)';
-  html+='<g data-wall="'+w.id+'" stroke-linecap="square"'+wallCursor+'>'+line(w.x,w.y,w.u,w.v,'stroke="'+color+'" stroke-width="5.6"')+
+  html+='<g data-wall="'+w.id+'" stroke-linecap="'+(w.flatEnds?'butt':'square')+'"'+wallCursor+'>'+line(w.x,w.y,w.u,w.v,drawingStroke(w,w.id===selected))+
    line(w.x,w.y,w.u,w.v,'stroke="transparent" stroke-width="13" vector-effect="non-scaling-stroke"')+'</g>';
  }
  html+='<g pointer-events="none">'+windowsArt(p)+'</g>';
@@ -289,7 +288,12 @@ function renderScene(){
  }
  if(preview)html+='<g opacity=".8" pointer-events="none">'+(presets[kind]?presetMarker:marker)(preview,false)+'</g>';
  if(arcChord)html+=shapeStroke(arcPoints(arcChord.start,arcChord.end,hover??arcChord.start),'stroke="var(--mint)" stroke-width="2" stroke-dasharray="6 4" pointer-events="none"');
- if(isEraser()&&hover)html+='<circle cx="'+hover.x+'" cy="'+hover.y+'" r="'+(tool==='erasePartial'?brushSize*UNIT/2:10/pixelsPerUnit)+'" fill="none" stroke="var(--mint)" stroke-dasharray="3 3" pointer-events="none"/>';
+ if(isEraser()&&hover)html+='<circle cx="'+hover.x+'" cy="'+hover.y+'" r="'+brushSize*UNIT/2+'" fill="none" stroke="var(--mint)" stroke-dasharray="3 3" vector-effect="non-scaling-stroke" pointer-events="none"/>';
+ if(tool==='measure'&&measureGuide){
+  const {from,to,point}=measureGuide;
+  html+=line(from.x,from.y,to.x,to.y,'data-measure-guide pointer-events="none" stroke="var(--mint)" stroke-width="1.5" stroke-dasharray="7 3 1 3" vector-effect="non-scaling-stroke"');
+  html+='<circle pointer-events="none" cx="'+point.x+'" cy="'+point.y+'" r="'+3.5/pixelsPerUnit+'" fill="var(--mint)"/>';
+ }
  if(measuredLine&&selection?.id===measuredLine&&selection.type==='shape'){
   const points=selection.points;
   const length=shapeEdges(points).reduce((total,edge)=>total+wallLength(edge),0);
@@ -329,23 +333,7 @@ function renderScene(){
  }
  $('#scene').innerHTML=html;
 }
-function kindIsWindow(){return tool==='window'||libraryDrag?.kind==='window'}
 function status(){
- let message='برای ویرایش یا جابه‌جایی، یک مورد را انتخاب کن.';
- if(kindIsWindow())message=windowError||(windowStart?'انتهای پنجره را روی همان دیوار مشخص کن.':'ابتدای پنجره را روی یکی از دیوارها مشخص کن.');
- else if(tool==='camera'||libraryDrag?.kind==='camera')message='دوربین بولت را نزدیک دیوار ببر تا به آن بچسبد.';
- else if(placeables[tool])message='محل جانمایی را مشخص کن · Esc برای لغو';
- else if(selectedCoverage)message='برای چرخاندن جهت دوربین، هالهٔ انتخاب‌شده را بکش.';
- else if(tool==='hand')message='زمینه را بکش تا بوم جابه‌جا شود یا دیوار و تجهیز را بکش.';
- else if(tool==='curve')message=arcChord?'برای قوس دادن، خط را بکش و رها کن.':'دو سر خط را تعیین کن، سپس به آن قوس بده.';
- else if(tool==='circle')message='از مرکز دایره تا لبه بکش.';
- else if(tool==='text')message='محل متن را روی پلان انتخاب کن.';
- else if(tool==='erasePartial')message='روی بخش موردنظر از خط بکش تا همان قسمت پاک شود.';
- else if(tool==='erase')message='برای پاک کردن، روی دیوار یا تجهیز کلیک کن.';
- else if(tool==='pencil')message=start?'نقطهٔ پایان را مشخص کن · Shift برای رسم افقی یا عمودی':'برای رسم دیوار بکش یا دو سر خط را کلیک کن.';
- else if(tool==='room')message='برای رسم اتاق، دو گوشهٔ روبه‌رو را تعیین کن.';
- else if(tool==='measure')message='دو نقطه را مشخص کن تا فاصله‌شان نمایش داده شود.';
- $('#hint').textContent=message;
  $('#count').textContent=fa(plan().items.filter(i=>equipment[i.type]).length)+' تجهیز شبکه';
  $('#saved').textContent=savedText();
  const {past,future}=floorHistory();
@@ -490,7 +478,7 @@ function technicalForm(item){
 }
 function renderInspector(){
  const host=$('#inspector'),o=picked();
- if(tool==='erasePartial'){renderBrushInspector(host);return}
+ if(isEraser()){renderBrushInspector(host);return}
  if(o?.type==='text'||o?.type==='shape'){renderAnnotationInspector(host,o);return}
  if(placeables[tool]){renderPlacementInspector(host,tool);return}
  if(!o){host.innerHTML='<p class="empty">برای دیدن مشخصات، یک دیوار یا تجهیز روی پلان انتخاب کن.</p>';return}
@@ -584,11 +572,10 @@ function renderInspector(){
 }
 function render(){
  for(const tile of document.querySelectorAll('#designTools .tile,#palette .tile')){
-  const active=(tile.dataset.tool||tile.dataset.kind)===tool||(tile.dataset.tool==='erase'&&tool==='erasePartial');
+  const active=(tile.dataset.tool||tile.dataset.kind)===tool;
   tile.classList.toggle('tool-on',active);
   tile.setAttribute('aria-pressed',active);
  }
- $('#theme').innerHTML=icon(document.body.classList.contains('light')?'moon':'sun');
  status();
  renderScene();
  renderInspector();
@@ -608,11 +595,44 @@ function coords(e){
  const p=new DOMPoint(e.clientX,e.clientY).matrixTransform(map.getScreenCTM().inverse());
  return {x:p.x,y:p.y};
 }
+function wallJoinPoint(pointer,edges,radius,axis=null,origin=null){
+ let best=null, nearest=radius;
+ for(const {x,y,u,v} of edges){
+  const dx=u-x,dy=v-y,lengthSquared=dx*dx+dy*dy;
+  if(!lengthSquared)continue;
+  let t=((pointer.x-x)*dx+(pointer.y-y)*dy)/lengthSquared;
+  if(axis){
+   const span=axis==='x'?dx:dy, base=axis==='x'?x:y;
+   if(Math.abs(span)>1e-8){
+    t=(origin[axis]-base)/span;
+    if(t<0||t>1)continue;
+   }else if(Math.abs(origin[axis]-base)>1e-8)continue;
+  }
+  t=Math.max(0,Math.min(1,t));
+  const point={x:x+t*dx,y:y+t*dy};
+  if(axis)point[axis]=origin[axis];
+  const distance=Math.hypot(pointer.x-point.x,pointer.y-point.y);
+  if(distance<nearest){nearest=distance;best=point}
+ }
+ return best;
+}
 function snap(p,ortho){
  let v={x:Math.round(p.x/3)*3,y:Math.round(p.y/3)*3};
  let nearest=7/pixelsPerUnit;
  let wallEnd=false;
- for(const host of wallHosts(plan())){
+ const hosts=wallHosts(plan());
+ measureGuide=null;
+ if(tool==='measure'){
+  measureGuide=measurementExtension(p,hosts,pixelsPerUnit);
+  if(measureGuide&&!ortho){guideAxis=null;return measureGuide.point}
+ }
+ const wallDrawing=tool==='pencil'||tool==='curve';
+ if(wallDrawing||tool==='measure'&&!ortho){
+  const axis=start&&ortho?(Math.abs(p.x-start.x)>=Math.abs(p.y-start.y)?'y':'x'):null;
+  const join=wallJoinPoint(p,hosts.flatMap(hostEdges),nearest,axis,start);
+  if(join){guideAxis=axis;return join}
+ }
+ for(const host of wallDrawing?[]:hosts){
   for(const end of [mountPoint(host,0),mountPoint(host,1)]){
    const distance=Math.hypot(p.x-end.x,p.y-end.y);
    if(distance<nearest){nearest=distance;v=end;wallEnd=true}
@@ -695,6 +715,7 @@ function translateWall(wall,original,dx,dy){
 function finishLine(end){
  if(!start||Math.hypot(end.x-start.x,end.y-start.y)<3)return;
  const segment={...start,u:end.x,v:end.y};
+ if(tool==='pencil')segment.flatEnds=true;
  if(tool==='measure')measurement=segment;
  else if(tool==='curve')arcChord={start:{...start},end:{...end}};
  else if(tool==='circle')addShape(circularPoints(start.x,start.y,Math.hypot(end.x-start.x,end.y-start.y),0,2*Math.PI));
@@ -702,7 +723,7 @@ function finishLine(end){
   if(tool==='room'&&(Math.abs(end.x-start.x)<3||Math.abs(end.y-start.y)<3))return;
   const before=snapshot();
   const segments=tool==='room'?roomWalls(start,end):[segment];
-  const walls=segments.map(w=>({...w,id:uid('w')}));
+  const walls=segments.map(w=>({...w,...drawingStyle(),id:uid('w')}));
   plan().walls.push(...walls);
   selected=tool==='room'?null:walls[0].id;
   checkpoint(before);
@@ -758,15 +779,15 @@ map.onpointerdown=e=>{
  } else if(tool==='curve'&&arcChord){
   hover=p;
   gesture={kind:'bend'};
- } else if(tool==='erasePartial'){
+ } else if(isEraser()){
   selected=null;
   coverageOwner=null;
-  gesture={kind:'erasePartial',before:snapshot(),last:p};
+  selectedCoverage=null;
+  gesture={kind:'erase',before:snapshot(),target,last:p,cx:e.clientX,cy:e.clientY,dragged:false};
   hover=p;
-  eraseNear(p);
  } else if(tool==='window'){
   const second=Boolean(windowStart);
-  windowError='';
+  $('#hint').textContent='';
   if(!second)windowStart=windowPoint(p)?.mount??null;
   hover=p;
   if(windowStart)gesture={kind:'window',second,cx:e.clientX,cy:e.clientY};
@@ -777,10 +798,6 @@ map.onpointerdown=e=>{
   gesture={kind:'line',second:!!start,cx:e.clientX,cy:e.clientY};
   if(!start){measurement=null;selected=null;start=snap(p,false)}
   hover=snap(p,e.shiftKey);
- } else if(tool==='erase'){
-  hover=p;
-  selected=target;
-  removeSelected();
  } else if(halo){
   selected=halo;
   if(selectedCoverage===halo){
@@ -817,8 +834,8 @@ map.onpointermove=e=>{
    Object.assign(item,mountPoint(wall,item.mount.t));
    item.angle=normalizeAngle(attachment.angle+delta);
   }
- } else if(gesture?.kind==='erasePartial'){
-  eraseStroke(p);
+ } else if(gesture?.kind==='erase'){
+  dragEraser(gesture,p,e);
   hover=p;
  } else if(isEraser()||(tool==='curve'&&arcChord))hover=p;
  else if(gesture?.kind==='rotate-camera'){
@@ -874,7 +891,7 @@ map.onpointermove=e=>{
   center={x:gesture.origin.x-(e.clientX-gesture.cx)/pixelsPerUnit,y:gesture.origin.y-(e.clientY-gesture.cy)/pixelsPerUnit};
   updateViewport();
   return;
- } else if(lineTools.has(tool)&&start)hover=snap(p,e.shiftKey);
+ } else if(tool==='measure'||lineTools.has(tool)&&start)hover=snap(p,e.shiftKey);
  else if(placeables[tool])hover=p;
  else return;
  renderScene();
@@ -882,7 +899,13 @@ map.onpointermove=e=>{
 map.onpointerup=e=>{
  if(!e.isPrimary)return;
  const g=gesture;
+ if(g?.kind==='erase')dragEraser(g,coords(e),e);
  gesture=null;
+ if(g?.kind==='erase'&&!g.dragged){
+  selected=g.target;
+  removeSelected();
+  return;
+ }
  if(g?.kind==='bend'&&arcChord){
   addShape(arcPoints(arcChord.start,arcChord.end,coords(e)));
   arcChord=null;
@@ -896,7 +919,7 @@ map.onpointerup=e=>{
  render();
 };
 map.onpointercancel=()=>{resetPointer();render()};
-map.onpointerleave=()=>{if(!gesture&&(placeables[tool]||isEraser())){hover=null;renderScene()}};
+map.onpointerleave=()=>{if(!gesture&&(placeables[tool]||isEraser()||tool==='measure')){if(tool!=='measure'||!start)hover=null;measureGuide=null;renderScene()}};
 
 function onCanvas(e){
  return document.elementFromPoint(e.clientX,e.clientY)?.closest('#map')===map;
@@ -945,8 +968,7 @@ designTools.onpointercancel=palette.onpointercancel=clearLibraryDrag;
 designTools.onclick=palette.onclick=e=>{
  const button=e.target.closest('.tile');
  if(!button)return;
- if(button.dataset.tool==='erase')showEraserMenu(button);
- else if(button.dataset.tool)choose(button.dataset.tool);
+ if(button.dataset.tool)choose(button.dataset.tool);
  // Pointer-based placement starts on pointerup to distinguish a drag from a click.
  else if(e.detail===0)choose(button.dataset.kind);
 };
@@ -996,10 +1018,10 @@ canvas.addEventListener('wheel',e=>{
  const dx=horizontal*(page?map.clientWidth:line?16:1)/pixelsPerUnit;
  const dy=vertical*(page?map.clientHeight:line?16:1)/pixelsPerUnit;
  center={x:center.x+dx,y:center.y+dy};
- if(start||placeables[tool]){
+ if(start||placeables[tool]||tool==='measure'||isEraser()){
   const p=coords(e);
   const position={x:p.x+dx,y:p.y+dy};
-  hover=start?snap(position,e.shiftKey):position;
+  hover=start||tool==='measure'?snap(position,e.shiftKey):position;
   renderScene();
  } else updateViewport();
 },{passive:false});
@@ -1020,11 +1042,7 @@ $('#save').onclick=async()=>{
 };
 $('#undo').onclick=()=>travel(true);
 $('#redo').onclick=()=>travel(false);
-$('#theme').onclick=()=>{
- document.body.classList.toggle('light');
- window.preference({theme:document.body.classList.contains('light')?'light':'dark'});
- render();
-};
+document.addEventListener('nodra:theme',render);
 function openPlan(id){
  resetPointer();
  floor=id;
@@ -1046,13 +1064,6 @@ function appendPlanRow(id=null){
  const list=$('#planList');
   const row=document.createElement('form');
   row.className='planRow';
-  const name=document.createElement('input');
-  name.value=id===null?'':floorName(id);
-  name.placeholder='نام پلان جدید';
-  name.maxLength=60;
-  name.required=true;
-  name.setAttribute('aria-label',id===null?'نام پلان جدید':'نام '+floorName(id));
-  name.oninput=()=>name.setCustomValidity('');
   function locationInput(label,value){
    const input=document.createElement('input');
    input.placeholder=label;
@@ -1064,14 +1075,15 @@ function appendPlanRow(id=null){
   }
   const building=locationInput('نام ساختمان',buildingOf(id??floor));
   const storey=locationInput('نام طبقه',storeyOf(id??floor));
+  storey.oninput=()=>storey.setCustomValidity('');
   const save=document.createElement('button');
   save.className='planSave';
   save.textContent='ذخیره پلان';
   save.title='Save Plan';
   row.onsubmit=async e=>{
    e.preventDefault();
-   const value=name.value.trim();
-   if(!value||!building.value.trim()||!storey.value.trim())return;
+   const value=id===null?storey.value.trim():floorName(id);
+   if(!building.value.trim()||!storey.value.trim())return;
    const key=id??uid('plan');
    const previous=data[key];
    data[key]={...(previous??blank()),name:value,building:building.value.trim(),storey:storey.value.trim()};
@@ -1081,39 +1093,59 @@ function appendPlanRow(id=null){
    if(!stored){
     if(previous)data[key]=previous;
     else delete data[key];
-    name.setCustomValidity(errors.get(key)||'امکان ذخیره وجود ندارد.');
+    storey.setCustomValidity(errors.get(key)||'امکان ذخیره وجود ندارد.');
     if(!previous){errors.delete(key);window.unsaved=Boolean(saving||errors.size);status()}
-    name.reportValidity();
+    storey.reportValidity();
     return;
    }
    id=key;
-   name.value=value;
-   name.setAttribute('aria-label','نام '+value);
+   updateActions();
    if(id===floor)setFloorLabel(id);
    renderFloorOptions();
   };
-  for(const [title,input] of [['ساختمان',building],['طبقه',storey],['پلان',name]]){
+  for(const [title,input] of [['ساختمان',building],['طبقه',storey]]){
    const label=document.createElement('label');
    label.textContent=title;
    label.append(input);
    row.append(label);
   }
-  if(id&&!meta[id].editable)name.disabled=save.disabled=true;
+  if(id&&!meta[id].editable)save.hidden=save.disabled=true;
   if(!session.create||save.disabled)building.readOnly=storey.readOnly=true;
-  row.append(save);
-  if(id&&meta[id].removable){
-   const remove=document.createElement('button');
-   remove.type='button';
-   remove.textContent='حذف';
-   remove.onclick=async()=>{
-    if(window.unsaved||!confirm('این پلان از فهرست حذف شود؟'))return;
-    try{await api('remove',{id:meta[id].plan_id,version:meta[id].version});location.reload()}
-    catch(error){alert(error.message)}
-   };
-   row.append(remove);
+  const actions=document.createElement('div');
+  actions.className='planRowActions';
+  actions.append(save);
+  function updateActions(){
+   actions.querySelectorAll('a,.iconDanger').forEach(control=>control.remove());
+   if(!id)return;
+   if(meta[id].downloadable){
+    const download=document.createElement('a');
+    download.className='square planDownload';
+    download.href='/api/plan-export/'+meta[id].plan_id;
+    download.setAttribute('download','');
+    download.setAttribute('aria-label','دانلود پلان');
+    download.title='دانلود پلان';
+    download.innerHTML='<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></svg>';
+    actions.append(download);
+   }
+   if(meta[id].removable){
+    const remove=document.createElement('button');
+    remove.type='button';
+    remove.className='square iconDanger';
+    remove.setAttribute('aria-label','حذف پلان');
+    remove.title='حذف پلان';
+    remove.innerHTML=icon('trash');
+    remove.onclick=async()=>{
+     if(window.unsaved||!confirm('این پلان از فهرست حذف شود؟'))return;
+     try{await api('remove',{id:meta[id].plan_id,version:meta[id].version});location.reload()}
+     catch(error){alert(error.message)}
+    };
+    actions.append(remove);
+   }
   }
+  updateActions();
+  row.append(actions);
   list.append(row);
-  if(id===null)name.focus();
+  if(id===null)storey.focus();
 }
 function setFloorLabel(id){
  $('#buildingLabel').textContent=buildingOf(id);
@@ -1128,7 +1160,7 @@ function setFloorLabel(id){
 function renderFloorOptions(){
  const select=$('#floor');
  select.replaceChildren(...Object.keys(data).map(id=>{
-  const option=new Option(data[id].building||data[id].storey?[buildingOf(id),storeyOf(id),floorName(id)].join(" / "):floorName(id),id);
+  const option=new Option(data[id].building||data[id].storey?[buildingOf(id),storeyOf(id)].join(" / "):floorName(id),id);
   option.toggleAttribute('data-user-content',data[id].name!==undefined);
   return option;
  }));
@@ -1153,19 +1185,6 @@ $('#archiveFile').onchange=async event=>{
  try{await importPlans((await readArchive(file)).plans)}
  catch(error){archiveStatus(error.message)}
 };
-if(session.create){
- const transfer=document.createElement('button');
- transfer.type='button';
- transfer.textContent='انتقال پلان‌های قدیمی این مرورگر';
- transfer.onclick=async()=>{
-  try{
-   const legacy=localStorage.getItem('eitc-floor-studio-v1');
-   if(!legacy)return archiveStatus('در این مرورگر و نشانی، پلان قدیمی پیدا نشد.');
-   if(confirm('یک کپی از پلان‌های قدیمی به سرور اضافه شود؟'))await importPlans(JSON.parse(legacy));
-  }catch(error){archiveStatus(error.message)}
- };
- $('#restoreArchive').after(transfer);
-}
 window.addEventListener('keydown',e=>{
  if(document.querySelector('dialog.portal[open]')||!meta[floor].editable)return;
  if($('#plansDialog').open||document.querySelector('.camera3d[open]'))return;
@@ -1192,15 +1211,13 @@ renderFloorOptions();
 $('#rotateWall').onclick=()=>{rotatingWall=selected;$('#lineMenu').hidePopover();renderScene()};
 $('#measureLine').onclick=()=>{measuredLine=selected;$('#lineMenu').hidePopover();renderScene()};
 $('#deleteLine').onclick=()=>{$('#lineMenu').hidePopover();removeSelected()};
-$('#eraseWhole').onclick=()=>selectEraser('erase');
-$('#erasePartial').onclick=()=>selectEraser('erasePartial');
 renderPalette();
 render();
 
 function addShape(points){
  const before=snapshot();
  const [x,y]=points[0];
- plan().items.push({id:uid('shape'),type:'shape',x,y,points:points.map(([u,v])=>[u-x,v-y])});
+ plan().items.push({id:uid('shape'),type:'shape',x,y,points:points.map(([u,v])=>[u-x,v-y]),...drawingStyle()});
  checkpoint(before);
 }
 function addText(point){
@@ -1236,28 +1253,23 @@ function renderAnnotationInspector(host,item){
   };
  }
 }
-function isEraser(){return tool==='erase'||tool==='erasePartial'}
+function drawingStyle(){
+ const {line_width,line_color}=session.prefs;
+ return {strokeWidth:Number(line_width??18.7)*UNIT/100,...(line_color?{color:line_color}:{})};
+}
+function isEraser(){return tool==='erase'}
 function showDropdown(popup,x,y){
  popup.showPopover();
  popup.style.top=Math.max(8,Math.min(y,innerHeight-popup.offsetHeight-8))+'px';
  popup.style.left=Math.max(8,Math.min(x,innerWidth-popup.offsetWidth-8))+'px';
 }
-function showEraserMenu(button){
- const box=button.getBoundingClientRect();
- showDropdown($('#eraserMenu'),box.left,box.bottom+4);
-}
-function selectEraser(kind){
- $('#eraserMenu').hidePopover();
- selected=null;
- choose(kind);
-}
 function renderBrushInspector(host){
- const field={id:'brushSize',label:'اندازه پاک کن',min:.1,max:15,step:.1,unit:' متر'};
+ const field={id:'brushSize',label:'اندازه پاک کن',min:.1,max:3,step:.1,unit:' متر'};
  host.innerHTML=sliderMarkup(field,brushSize);
  bindSlider(field,value=>{brushSize=value});
 }
 function splitWall(wall,intervals){
- const parts=intervals.map(([from,to])=>({from,to,wall:{...wallSpan(wall,{from,to}),id:uid('w')}}));
+ const parts=intervals.map(([from,to])=>({from,to,wall:{...wall,...wallSpan(wall,{from,to}),id:uid('w'),flatEnds:true}}));
  const relative=(t,part)=>(t-part.from)/(part.to-part.from);
  for(const part of parts){
   part.wall.glazing=wallGlazing(plan(),wall).flatMap(([a,b])=>{
@@ -1318,10 +1330,16 @@ function eraseNear(point){
  });
  for(const [id,parts] of splits)reparentAttachments(id,parts);
 }
-function eraseStroke(point){
- const last=gesture.last;
+function dragEraser(eraser,point,event){
+ if(!eraser.dragged){
+  if(Math.hypot(event.clientX-eraser.cx,event.clientY-eraser.cy)<4)return;
+  eraser.dragged=true;
+  eraseNear(eraser.last);
+ }
+ const last=eraser.last;
  const dx=point.x-last.x,dy=point.y-last.y;
+ if(!dx&&!dy)return;
  const steps=Math.max(1,Math.ceil(Math.hypot(dx,dy)/(brushSize*UNIT/4)));
  for(let i=1;i<=steps;i++)eraseNear({x:last.x+dx*i/steps,y:last.y+dy*i/steps});
- gesture.last=point;
+ eraser.last=point;
 }
